@@ -1,0 +1,5 @@
+# unpacked structures and large MD output (keep the .data.xz and small results)
+*.data
+*.lammpstrj
+*.restart
+log.lammps

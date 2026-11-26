@@ -1,0 +1,51 @@
+# CG n=1 BCC bulk TiZrNb (composition [0.4375, 0.28125, 0.28125])
+# Exact CG map: thermostat T_CG = n^3 * 300 K = 300 K ; dt = n * 0.001 ps
+# Atom types: 1=Ti  2=Zr  3=Nb
+units          metal
+atom_style     atomic
+boundary       p p p
+read_data      bulk_bcc_TiZrNb_cgn1_matrix.data
+pair_style adp
+pair_coeff * * ../W_Mo_Nb_Zr_Ti_Ta.adp.alloy Ti Zr Nb
+neighbor       0.343 bin
+neigh_modify   every 1 delay 0 check yes
+
+# ── Stage 1: minimize (relative energy tol. 1e-10, or forces < 1e-6 eV/Å in physical units:
+#    CG forces scale as n^2; the cap keeps rugged random-alloy surfaces from stalling).
+#    The box relaxes to 0 bar as well, so a template built with another lattice constant
+#    (e.g. a pure-Ti polycrystal alloyed at random) starts NPT without a large pressure ──
+min_style      cg
+fix            br all box/relax aniso 0.0 vmax 0.001
+minimize       1.0e-10 1e-06 5000 50000
+unfix          br
+reset_timestep 0
+timestep       0.001
+
+# ── Stage 2: NPT equilibration at physical 300 K (periodic TPMS, 0 bar) ──
+velocity       all create 300.0 101 mom yes rot yes dist gaussian
+fix            eq all npt temp 300.0 300.0 0.1 aniso 0.0 0.0 1
+compute        pe_t all pe/atom
+variable       Tphys equal temp/1
+thermo         200
+thermo_style   custom step temp v_Tphys pe press lx
+dump           1 all custom 2000 bulk_bcc_TiZrNb_cgn1_matrix.lammpstrj id type x y z c_pe_t
+dump_modify    1 sort id
+run            10000
+write_data     bulk_bcc_TiZrNb_cgn1_matrix_equilibrated.data
+write_restart  bulk_bcc_TiZrNb_cgn1_matrix_equilibrated.restart
+
+# ── Stage 3: uniaxial compression along x (lateral y,z at 0 bar) ──
+# CG rate 0.0001/ps on this cell == atomistic rate 0.0001/ps on the L/n cell
+variable       l0 equal $(lx)
+variable       strain equal (v_l0-lx)/v_l0
+compute        prs all pressure thermo_temp
+variable       stress equal c_prs[1]*1.0e-4        # GPa, compression positive: LAMMPS pressure > 0 in compression (scale-invariant)
+fix            ss all ave/time 20 10 200 v_strain v_stress file bulk_bcc_TiZrNb_cgn1_matrix_stress_strain.txt
+unfix          eq
+fix            baro all npt temp 300.0 300.0 0.1 y 0 0 1 z 0 0 1
+fix            comp all deform 1 x erate -0.0001 remap x units box
+thermo_style   custom step v_strain v_stress temp pe lx
+dump_modify    1 every 50000    # ~10 frames over the loading (big systems)
+run            500000
+
+write_data     bulk_bcc_TiZrNb_cgn1_matrix_final.data

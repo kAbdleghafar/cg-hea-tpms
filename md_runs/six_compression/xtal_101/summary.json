@@ -1,0 +1,115 @@
+{
+  "config": {
+    "pair": "adp",
+    "potential": "W_Mo_Nb_Zr_Ti_Ta.adp.alloy",
+    "library": "",
+    "params": "",
+    "lib_elements": null,
+    "elements": [
+      "Ti",
+      "Zr",
+      "Nb"
+    ],
+    "composition": [
+      43.75,
+      28.125,
+      28.125
+    ],
+    "lattice": "bcc",
+    "n": 1,
+    "a0": 3.4261,
+    "auto_a0": false,
+    "verify": false,
+    "check_pure": false,
+    "compare_phases": false,
+    "surface": "gyroid",
+    "cells": 20,
+    "box_nm": null,
+    "periods": 1,
+    "phase": "auto",
+    "t": 0.0,
+    "density": 1.0,
+    "min_coord": 0,
+    "matrix": "Atomsk structure xtal_101 (see README)",
+    "matrix_species": "random",
+    "temp": 300.0,
+    "dt_aa": 0.001,
+    "dt_cg": null,
+    "tdamp": null,
+    "pdamp": null,
+    "equil": 10000,
+    "anneal_temp": 0.0,
+    "anneal_times": null,
+    "crush": true,
+    "crush_strain": 0.05,
+    "strain_rate": 0.0001,
+    "crush_axis": "x",
+    "load": "compression",
+    "seed": 101,
+    "lmp": "lmp",
+    "outdir": "xtal_101"
+  },
+  "lattice": "bcc",
+  "elements": [
+    "Ti",
+    "Zr",
+    "Nb"
+  ],
+  "composition": [
+    0.4375,
+    0.28125,
+    0.28125
+  ],
+  "entropy_R": 1.0752094963414274,
+  "alloy_class": "medium-entropy alloy (MEA)",
+  "cg_potential": "W_Mo_Nb_Zr_Ti_Ta.adp.alloy (n = 1: used directly)",
+  "zbl_active_in_original": null,
+  "pair_coeff_cg": "W_Mo_Nb_Zr_Ti_Ta.adp.alloy (n = 1: used directly)",
+  "a0": 3.4261,
+  "a_cg": 3.4261,
+  "prefix": "bulk_bcc_TiZrNb_cgn1_matrix",
+  "n_beads": 592012,
+  "cells": null,
+  "box": 221.5355,
+  "box_vector": [
+    219.776565767372,
+    221.5355,
+    219.776565767372
+  ],
+  "fill": 1.0,
+  "phase": "network",
+  "level": 1.4995504658227063,
+  "surface_fraction": null,
+  "matrix": "Atomsk structure xtal_101 (see README)",
+  "matrix_species": "random",
+  "tpms_periods": [
+    1,
+    1,
+    1
+  ],
+  "type_to_element": {
+    "1": "Ti",
+    "2": "Zr",
+    "3": "Nb"
+  },
+  "counts": {
+    "Ti": 259005,
+    "Zr": 166504,
+    "Nb": 166503
+  },
+  "interpretation": "exact similarity map: this CG cell behaves like an atomistic cell of edge 22.15 nm with the same particle count; size effects are those of that smaller cell",
+  "run_input": "run.in",
+  "data_file": "bulk_bcc_TiZrNb_cgn1_matrix.data",
+  "T_cg": 300.0,
+  "dt_cg": 0.001,
+  "tdamp": 0.1,
+  "pdamp": 1.0,
+  "compression_steps": 500000,
+  "anneal_steps": [
+    0,
+    0,
+    0
+  ],
+  "stress_strain": "bulk_bcc_TiZrNb_cgn1_matrix_stress_strain.txt",
+  "outdir": "xtal_101"
+}
