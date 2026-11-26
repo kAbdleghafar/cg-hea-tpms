@@ -7,7 +7,7 @@ Unit tests need only numpy. The integration tests (exact CG mapping in FCC and B
 EAM, ADP and MEAM including erose_form = 1) run LAMMPS and are skipped when no `lmp` executable is found (set CG_HEA_LMP to
 point at one).
 """
-import json, os, shutil, sys, tempfile, unittest
+import importlib.util, json, os, shutil, sys, tempfile, unittest
 
 import numpy as np
 
@@ -511,7 +511,7 @@ class TestSweepSeparateBulk(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
-@unittest.skipUnless(__import__("importlib").util.find_spec("scipy"), "needs SciPy")
+@unittest.skipUnless(importlib.util.find_spec("scipy"), "needs SciPy")
 class TestRemoveDoubles(unittest.TestCase):
     """examples/remove_doubles.py: Atomsk's -rmd rule (earlier atom stays, periodic box)."""
 
