@@ -38,9 +38,20 @@ Ti); the alloy starts at about +6 GPa, which the first minimization removes.
 
 ## Running
 
-The interatomic potential is not in the repository (third-party file). Copy your
-`W_Mo_Nb_Zr_Ti_Ta.adp.alloy` (Starikov ADP; pair_style adp, MANYBODY package) into this folder;
-every `run.in` reads it as `../W_Mo_Nb_Zr_Ti_Ta.adp.alloy`.
+The interatomic potential is included: `W_Mo_Nb_Zr_Ti_Ta.adp.alloy` (Starikov ADP for W-Mo-Nb-Zr-Ti-Ta,
+rcut 6.2 Å; pair_style adp, MANYBODY package; sha256 5600ecb0…b5af). Every `run.in` reads it as
+`../W_Mo_Nb_Zr_Ti_Ta.adp.alloy`.
+
+Check with this potential (one force evaluation on the as-built structures, before minimization):
+
+| case | pressure (bar) | PE (eV/atom) |
+|---|---|---|
+| poly_A | 59,612.6 | -5.91965 |
+| poly_B | 59,585.0 | -5.91965 |
+| poly_C | 59,525.9 | -5.91979 |
+| xtal_100 | 66,597.9 | -5.96441 |
+| xtal_101 | 66,695.4 | -5.96432 |
+| xtal_111 | 66,607.4 | -5.96456 |
 
 ```bash
 bash prepare.sh                                   # unpacks the .data.xz structures

@@ -5,5 +5,5 @@ cd "$(dirname "$0")"
 for d in poly_A poly_B poly_C xtal_100 xtal_101 xtal_111; do
   [ -f $d/bulk_bcc_TiZrNb_cgn1_matrix.data ] || xz -dk $d/bulk_bcc_TiZrNb_cgn1_matrix.data.xz
 done
-[ -f W_Mo_Nb_Zr_Ti_Ta.adp.alloy ] || echo "Copy your W_Mo_Nb_Zr_Ti_Ta.adp.alloy (Starikov ADP) into $(pwd) before running."
+[ -f W_Mo_Nb_Zr_Ti_Ta.adp.alloy ] || echo "W_Mo_Nb_Zr_Ti_Ta.adp.alloy is missing from $(pwd)."
 echo "ready"
