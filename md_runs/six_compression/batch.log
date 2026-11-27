@@ -1,0 +1,10 @@
+2026-11-26T13:13:55+00:00 START xtal_100
+2026-11-26T19:03:28+00:00 original driver loop killed; xtal_100 lmp left running; continuing with run_gpu_xtal.sh
+2026-11-26T19:07:43+00:00 auto-shutdown watcher cancelled (results to be pushed from Cloud Shell, then VM stopped)
+2026-11-26T21:06:29+00:00 END xtal_100 (original driver lmp exited)
+2026-11-26T21:06:29+00:00 xtal_100 already done
+2026-11-26T21:06:29+00:00 START xtal_101
+2026-11-27T04:52:04+00:00 END xtal_101 exit=0
+2026-11-27T04:52:04+00:00 START xtal_111
+2026-11-27T12:30:45+00:00 END xtal_111 exit=0
+2026-11-27T12:30:45+00:00 BATCH DONE (xtal only; poly cases skipped by request)
