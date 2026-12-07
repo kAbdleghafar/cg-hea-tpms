@@ -540,6 +540,35 @@ class TestRemoveDoubles(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+@unittest.skipUnless(importlib.util.find_spec("scipy"), "needs SciPy")
+class TestMeso(unittest.TestCase):
+    """meso_tpms.py: bonded-particle specimens (FCC, first + second neighbour springs)."""
+
+    def test_build_and_write(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        import meso_tpms as M
+        s = M.build("solid", "solid", 1.0, (1, 1, 1), 4)
+        self.assertEqual(len(s["pos"]), 4 * 4**3)
+        self.assertAlmostEqual(s["density"], 1.0)
+        k1, k2 = s["k"]
+        self.assertAlmostEqual(2.5 * k1 / s["a"], 1.0)        # E_s = 1
+        self.assertAlmostEqual(k2 / k1, 0.25)                  # isotropic FCC (Zener A = 1)
+        for surf in M.SURFACES:
+            for ph in ("network", "sheet"):
+                g = M.build(surf, ph, 0.5, (2, 2, 2), 8)
+                self.assertTrue(abs(g["density"] - 0.5) < 0.02, (surf, ph, g["density"]))
+                self.assertTrue(all(n > 0 for n in g["grips"]))
+        with tempfile.TemporaryDirectory() as d:
+            m = M.write(M.build("gyroid", "network", 0.5, (1, 1, 1), 6), d, erate=1e-3, strain=0.01)
+            run = read(os.path.join(d, "in.compress"))
+            self.assertIn("bond_style      bpm/spring break no smooth no", run)
+            self.assertIn("fix             mvT gripT move linear 0.0 0.0 -${vpush}", run)
+            data = read(os.path.join(d, "tpms.data"))
+            self.assertIn(f"{m['n_particles']} atoms", data)
+            self.assertIn(f"{m['n_bonds']} bonds", data)
+            self.assertEqual(m["steps"], round(0.01 / (1e-3 * m["dt"])))
+
+
 class TestConfig(unittest.TestCase):
     def test_json_and_cli(self):
         cfg = core.Config(pair="eam", potential="x.eam.alloy", elements=["Fe", "Ni"],
