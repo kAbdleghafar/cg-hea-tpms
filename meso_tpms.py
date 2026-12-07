@@ -206,7 +206,7 @@ def fit(path, lo, hi):
     (E, c), *_ = np.linalg.lstsq(A, sg[m], rcond=None)
     r2 = 1 - np.sum((sg[m] - A @ [E, c])**2) / max(np.sum((sg[m] - sg[m].mean())**2), 1e-30)
     lat = d[m, 3]
-    nu = -np.polyfit(e[m], lat, 1)[0] if lat.ptp() > 0 else float("nan")
+    nu = np.polyfit(e[m], lat, 1)[0] if np.ptp(lat) > 0 else float("nan")   # compression: both > 0
     return float(E), float(r2), float(nu), float(sg.max())
 
 
