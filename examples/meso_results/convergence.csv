@@ -1,0 +1,14 @@
+case,res,erate,E_rel
+solid,12,1e-3,1.0000
+solid,16,1e-3,1.0000
+solid,20,1e-3,1.0000
+gyroid_network_rho050,12,1e-3,0.1907
+gyroid_network_rho050,16,1e-3,0.1924
+gyroid_network_rho050,20,1e-3,0.1941
+gyroid_network_rho050,16,3e-4,0.1913
+gyroid_network_rho050,16,1e-4,0.1915
+gyroid_sheet_rho050,12,1e-3,0.1969
+gyroid_sheet_rho050,16,1e-3,0.2065
+gyroid_sheet_rho050,20,1e-3,0.2111
+gyroid_sheet_rho050,16,3e-4,0.2063
+gyroid_sheet_rho050,16,1e-4,0.2061

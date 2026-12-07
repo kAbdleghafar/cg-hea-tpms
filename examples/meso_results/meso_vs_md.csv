@@ -1,0 +1,16 @@
+architecture,phase,rho,E_rel_MD,E_rel_meso,diff_percent
+diamond,network,0.4,0.1011,0.1076,+6.5
+diamond,network,0.5,0.1586,0.1722,+8.6
+diamond,network,0.6,0.2377,0.2611,+9.9
+gyroid,network,0.4,0.1156,0.1191,+3.0
+gyroid,network,0.5,0.1892,0.1941,+2.6
+gyroid,network,0.6,0.2815,0.2891,+2.7
+gyroid,sheet,0.4,0.1501,0.1445,-3.7
+gyroid,sheet,0.5,0.2266,0.2110,-6.9
+gyroid,sheet,0.6,0.3132,0.2919,-6.8
+iwp,network,0.4,0.1816,0.1816,+0.0
+iwp,network,0.5,0.2522,0.2570,+1.9
+iwp,network,0.6,0.3325,0.3435,+3.3
+primitive,network,0.4,0.2231,0.1980,-11.3
+primitive,network,0.5,0.3223,0.2857,-11.4
+primitive,network,0.6,0.4193,0.3859,-8.0

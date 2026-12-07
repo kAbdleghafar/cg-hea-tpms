@@ -32,7 +32,8 @@ def main():
         E, r2, nu, _ = M.fit(p, *a.fit)
         if m["surface"] == "solid":
             Eref = E
-        rows.append(dict(surface=m["surface"], phase=m["phase"], rho=m["density"], E=E, R2=r2, nu=nu,
+        rows.append(dict(surface=m["surface"], phase=m["phase"], rho=m["density"],
+                         rho_target=m.get("density_target") or 1.0, E=E, R2=r2, nu=nu,
                          res=m["res"], erate=m["erate"], particles=m["n_particles"]))
     if Eref is None:
         sys.exit("no solid reference block in " + a.root)
@@ -40,7 +41,7 @@ def main():
         r["E_rel"] = r["E"] / Eref
     lat = [r for r in rows if r["surface"] != "solid"]
     with open(os.path.join(a.out, "meso_moduli.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["surface", "phase", "rho", "E_rel", "E", "R2", "nu", "res",
+        w = csv.DictWriter(f, fieldnames=["surface", "phase", "rho_target", "rho", "E_rel", "E", "R2", "nu", "res",
                                           "erate", "particles"])
         w.writeheader()
         for r in sorted(lat, key=lambda r: (r["surface"], r["phase"], r["rho"])):
@@ -48,13 +49,13 @@ def main():
     fits = []
     for s in NAMES:
         for ph in ("network", "sheet"):
-            pts = sorted((r["rho"], r["E_rel"]) for r in lat if r["surface"] == s and r["phase"] == ph)
+            pts = sorted((r["rho"], r["E_rel"], r["rho_target"]) for r in lat if r["surface"] == s and r["phase"] == ph)
             if len(pts) < 2:
                 continue
             x, y = np.log([p[0] for p in pts]), np.log([p[1] for p in pts])
             mexp, lnC = np.polyfit(x, y, 1)
             fits.append(dict(surface=s, phase=ph, C=np.exp(lnC), m=mexp,
-                             **{f"E_rel_{int(round(100 * p[0]))}": p[1] for p in pts}))
+                             **{f"E_rel_{int(round(100 * p[2]))}": p[1] for p in pts}))
     with open(os.path.join(a.out, "meso_gibson_ashby.csv"), "w", newline="") as f:
         keys = sorted({k for d in fits for k in d}, key=lambda k: (k not in ("surface", "phase", "C", "m"), k))
         w = csv.DictWriter(f, fieldnames=keys)

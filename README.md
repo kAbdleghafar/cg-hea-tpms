@@ -26,6 +26,8 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/geometry_sweep.py` | Architecture-vs-bulk study: generate a sweep from your structure, then fit E, E/E_bulk and Gibson-Ashby scaling; compare sweeps at different TPMS cell sizes |
 | `examples/polycrystal/` | Atomsk recipe for 30 nm and 40 nm BCC polycrystal templates (same grain size), with the exact grain files used |
 | `examples/remove_doubles.py` | Fast equivalent of Atomsk's `-rmd` (remove-doubles) for multi-million-atom templates (needs SciPy) |
+| `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
+| `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
 | `LICENSE`, `CITATION.cff` | MIT license; citation metadata ("Cite this repository" on GitHub) |
@@ -214,6 +216,85 @@ inside the TPMS solid and scales the box by n.
 
 `--analyze` fits the apparent Young's modulus of each run, with its relative density. The elastic modulus
 is size-independent, so it is the property that transfers best through the CG map.
+
+## Mesoscale model: TPMS blocks at quasi-static rates (`meso_tpms.py`)
+
+The atomistic and exact-CG runs are limited to nanometre cells and MD strain rates
+(~10⁸ s⁻¹). `meso_tpms.py` is a continuum-level bonded-particle model. It reaches any cell
+size and rates slow enough to be quasi-static.
+
+- **Particles:** the solid of the TPMS block (nx × ny × nz cells, any surface, network or sheet,
+  any density) is filled with particles on an FCC lattice, `--res` lattice cells per TPMS cell.
+- **Bonds:** central damped springs join first (k₁) and second (k₂ = k₁/4) neighbours
+  (`bond_style bpm/spring`; optional breaking with `--break-strain`). With k₂ = k₁/4 the bonded
+  material is exactly isotropic, with E = 2.5 k₁/a and Poisson ratio 0.25.
+- **Contact:** unbonded particles repel (`pair_style bpm/spring`).
+- **Units:** cell edge = 1, solid modulus E_s = 1, solid density = 1. Stresses come out in units
+  of E_s. Rates are per wave-transit time τ = L_cell/√(E_s/ρ_s).
+- **Test:** the bottom face particles are clamped, the top face particles move down at a constant
+  rate, and the sides are free. Each campaign includes a solid block with the same set-up, and
+  E*/E_s = E_lattice/E_solid.
+- **Requirements:** LAMMPS with the BPM package (`pip install lammps` has it), numpy and scipy.
+
+```bash
+python3 meso_tpms.py all --densities 0.4 0.5 0.6 --cells 2 --res 20 --erate 1e-3 --strain 0.012 --out meso_all
+(cd meso_all && for d in */; do (cd $d && lmp -in in.compress -log log.lammps); done)
+python3 meso_tpms.py analyze meso_all/*/stress_strain.txt --fit 0.002 0.01
+python3 examples/meso_summary.py meso_all --md examples/meso_results/md_TiZrNb_40nm.csv --out results
+```
+
+**Strain rate in physical units.** For Ti43.75Zr28.125Nb28.125 (E_s ≈ 66 GPa, ρ_s ≈ 6.2 g/cm³,
+√(E_s/ρ_s) ≈ 3.2 km/s), a dimensionless rate of 10⁻³ is about 3×10³ s⁻¹ for 1 mm cells. It is
+about 3×10⁶ s⁻¹ for 1 µm cells. Once the response no longer changes with rate, it holds for any
+slower rate, including laboratory tests.
+
+**Validation and convergence** (`examples/meso_results/convergence.csv`):
+- **Solid block:** E = 1.02–1.025 E_s and ν = 0.250–0.253 at resolutions 12–20. The extra 2 %
+  comes from the clamped faces.
+- **Rate:** from 10⁻³ to 3×10⁻⁴ to 10⁻⁴, E*/E_s changes by ≤ 0.6 % (gyroid network and sheet at
+  ρ = 0.5), so 10⁻³ is quasi-static.
+- **Resolution:** from 12 to 16 to 20, the network converges within about 1 %. The sheet, with
+  its thin walls, is about 2 % below the extrapolated value at `--res 20`.
+
+### Ti-Zr-Nb results (2 × 2 × 2 cells, `--res 20`, rate 10⁻³)
+
+All 7 surfaces as network and sheet at ρ = 0.4, 0.5 and 0.6 (42 specimens of 0.10–0.15 M
+particles; `examples/meso_results/meso_moduli.csv`, `meso_gibson_ashby.csv`, `meso_moduli.png`):
+
+| E*/E_s | network ρ 0.4 / 0.5 / 0.6 | m | sheet ρ 0.4 / 0.5 / 0.6 | m |
+|---|---|---|---|---|
+| Gyroid | 0.119 / 0.194 / 0.289 | 2.19 | 0.145 / 0.211 / 0.292 | 1.73 |
+| Diamond | 0.108 / 0.172 / 0.261 | 2.18 | 0.176 / 0.252 / 0.333 | 1.57 |
+| Primitive | 0.198 / 0.286 / 0.386 | 1.65 | 0.120 / 0.200 / 0.331 | 2.49 |
+| Neovius | 0.074 / 0.213 / 0.385 | 4.09 | 0.198 / 0.277 / 0.368 | 1.53 |
+| IWP | 0.182 / 0.257 / 0.344 | 1.57 | 0.172 / 0.260 / 0.358 | 1.81 |
+| Fischer–Koch S | 0.115 / 0.182 / 0.272 | 2.13 | 0.149 / 0.222 / 0.316 | 1.85 |
+| FRD | 0.110 / 0.192 / 0.301 | 2.48 | 0.190 / 0.282 / 0.382 | 1.79 |
+
+**Comparison with MD** (atomistic, 40 nm cells, E/E_bulk with E_bulk = 65.75 GPa;
+`meso_vs_md.csv`). The two agree within ±11 % for all 15 shared cases:
+
+| Architecture | Difference (mesoscale vs MD) |
+|---|---|
+| Gyroid network | +3 % |
+| IWP network | 0 to +3 % |
+| Diamond network | +7 to +10 % |
+| Primitive network | −8 to −11 % |
+| Gyroid sheet | −4 to −7 % |
+
+The model and loading differ, so read these differences with care:
+- **Boundaries:** MD uses an infinite periodic lattice with laterally free boundaries; the
+  mesoscale model uses a finite block between clamped platens.
+- **Poisson ratio:** 0.25 here versus about 0.37 for the alloy.
+- **MD-only effects:** MD includes grain anisotropy and the struts' surfaces.
+
+**Caveats:**
+- **Specimen faces:** where the faces cut the cell matters in a finite specimen. The Neovius
+  network at ρ = 0.4 touches each platen through thin necks only (288 particles, against about
+  1,700 for most geometries), hence its steep exponent; the primitive network is affected to a
+  lesser degree. Use 3 × 3 × 3 cells or more to reduce face effects.
+- **Elastic only by default:** there is no plasticity, and breaking is optional. The model is for
+  stiffness and elastic buckling, not for the plastic collapse of a metal lattice.
 
 ## What FCC vs BCC changes
 
