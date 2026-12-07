@@ -568,6 +568,45 @@ class TestMeso(unittest.TestCase):
             self.assertIn(f"{m['n_bonds']} bonds", data)
             self.assertEqual(m["steps"], round(0.01 / (1e-3 * m["dt"])))
 
+    def test_periodic_nu_plastic_units(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        import meso_tpms as M
+        # periodic solid: every particle has its 12 + 6 neighbours across the boundaries
+        s = M.build("solid", "solid", 1.0, (1, 1, 1), 4, periodic=True)
+        n = len(s["pos"])
+        self.assertEqual((len(s["bonds"][0]), len(s["bonds"][1])), (6 * n, 3 * n))
+        self.assertTrue((s["types"] == 1).all())                       # no grips
+        # Poisson ratio: exact affine relations of the volumetric term
+        c, e = M.nu_coefficients(0.37)
+        self.assertAlmostEqual((3 - 2 * c) / (2 * (6 + c)), 0.37)
+        self.assertAlmostEqual(15 * (1 + c) / (6 + c) / 2.5, e)
+        self.assertEqual(M.nu_coefficients(0.25), (0.0, 1.0))
+        with self.assertRaises(ValueError):
+            M.nu_coefficients(0.5)
+        with self.assertRaises(ValueError):
+            M.build("solid", "solid", 1.0, (1, 1, 1), 4, nu=0.3, yield_strain=0.01)
+        with tempfile.TemporaryDirectory() as d:
+            u = M.physical(65.75, 6.23, 1e-3)
+            self.assertAlmostEqual(u["wave_speed_m_s"], (65.75e9 / 6230) ** 0.5)
+            g = M.build("gyroid", "network", 0.5, (1, 1, 1), 6, periodic=True, nu=0.37)
+            m = M.write(g, os.path.join(d, "a"), erate=1e-4, strain=0.01, units=u)
+            run = read(os.path.join(d, "a", "in.compress"))
+            self.assertIn("volume/factor yes", run)
+            self.assertIn("fix             def all deform 1 z erate -${erate} remap x", run)
+            self.assertIn("press/berendsen x 0.0 0.0 2.0 y 0.0 0.0 2.0", run)
+            self.assertAlmostEqual(m["erate_per_s"], 1e-4 / u["tau_s"])
+            k1 = g["k"][0]
+            self.assertAlmostEqual(g["av"][0], M.nu_coefficients(0.37)[0] * k1 * g["a"] / 2**0.5)
+            pl = M.build("solid", "solid", 1.0, (1, 1, 1), 4, yield_strain=0.005)
+            M.write(pl, os.path.join(d, "b"), erate=1e-3, strain=0.01)
+            run = read(os.path.join(d, "b", "in.compress"))
+            self.assertIn("bond_style      bpm/spring/plastic break no smooth no", run)
+            self.assertIn(" 0.005       # first neighbours", run)
+        # the offset moves the TPMS pattern relative to the block faces
+        g0 = M.build("neovius", "network", 0.4, (2, 2, 2), 8)
+        g1 = M.build("neovius", "network", 0.4, (2, 2, 2), 8, offset=(0.5, 0.5, 0.5))
+        self.assertNotEqual(g0["grips"], g1["grips"])
+
 
 class TestConfig(unittest.TestCase):
     def test_json_and_cli(self):
