@@ -12,9 +12,22 @@ Model
                  bpm/spring (volume/factor), which breaks C12 = C44; stiffnesses are rescaled so
                  E stays 1 (exact relation, see nu_coefficients).
     --yield-strain / --yield-stress
-                 bond plasticity (bond_style bpm/spring/plastic): a bond's rest length follows
-                 the deformation once its strain exceeds the yield strain (perfectly plastic
-                 bonds, no hardening; cannot be combined with --nu, ν stays 0.25).
+                 bond plasticity: every bonded pair is a perfectly plastic spring (bond_style
+                 bpm/spring/plastic; its rest length follows the deformation once the bond strain
+                 exceeds the yield strain) in parallel with a non-yielding spring (bpm/spring) of
+                 the same pair. The plastic springs carry the shear stiffness G - G_o; the
+                 non-yielding network carries the rest of the bulk modulus and a shear stiffness
+                 G_o through its volumetric term, so any Poisson ratio >= 0.25 works and plastic
+                 flow keeps the volume much better than plastic springs alone (dV -2.5 % at 10 %
+                 strain for nu 0.37, -7.7 % for nu 0.25). With nu 0.25 and no hardening there is no
+                 second network (plain perfectly plastic bonds).
+    --hardening  linear strain hardening (slope dsigma/deps): sets G_o, the shear stiffness the
+                 yielded solid keeps (calibration in hardening_shear).
+                 Yield strengths and hardening are inputs, e.g. from a bulk compression test; the
+                 calibrations (YIELD_FIT, HARD_FIT) are for periodic solids with --yield-scatter 0.5.
+                 Runs with the second network never rebuild their neighbour lists (neigh_modify
+                 once yes; see write()), which ignores new contacts between unbonded particles:
+                 fine for small and moderate strains, not for densification.
     --break-strain  brittle bond failure.
   Units are normalised: cell edge = 1, solid modulus E_s = 1, solid density rho_s = 1, so
   stresses are in units of E_s and times in tau = L_cell / sqrt(E_s/rho_s). With --E-s (GPa),
@@ -46,9 +59,41 @@ SURFACES = list(core.SURFACES)                     # gyroid diamond primitive ne
 # uniform strain it changes only the shear stiffness: with k2 = k1/4 (units k1/a)
 #   G = 1 + c,  K = 5/3,  E = 15 (1 + c) / (6 + c),  nu = (3 - 2c) / (2 (6 + c))
 # (checked with periodic solids: nu 0.2928 vs 0.2931 at c = -0.2, 0.3498 vs 0.3514 at -0.45).
-# Bond plasticity (bpm/spring/plastic, bond yield strain eps_p), uniaxial stress, periodic solid:
-# proportional limit E eps_p, 0.2 %-offset yield 1.58 E eps_p, flow plateau 1.97 E eps_p.
-YIELD_CAL = 1.58
+# Bond plasticity: plastic springs (shear stiffness G_p = G - G_o) in parallel with non-yielding
+# springs (shear G_o, volumetric term). Fitted on periodic solids (res 8, erate 2e-4, bond yield
+# strains spread over x(1 +- 0.5)) for nu 0.25 and 0.37, linear in nu in between:
+#   0.2 %-offset yield   sigma_y = A(nu) G_p eps_p + 0.049 G_o               (YIELD_FIT)
+#   hardening (4-11.5 %) H = B(nu) (G_o - G_0(nu))                          (HARD_FIT)
+#   nu 0.37: G_o 0.0127 / 0.020 / 0.031 -> H 1.08 / 2.17 / 3.68 GPa (x E_s/65.75 GPa),
+#            yield 651 / 677 / 710 MPa; nu 0.25: G_o 0.0146 -> H 2.20 GPa, yield 602 MPa.
+YIELD_FIT = {0.25: 3.42, 0.37: 4.05}                 # A(nu)
+HARD_FIT = {0.25: (2.285, 0.0), 0.37: (2.164, 0.0051)}  # B(nu), G_0(nu)
+
+
+def _fit_at(table, nu):
+    """Linear interpolation in nu of a calibration table (end values held outside the range)."""
+    (n0, v0), (n1, v1) = sorted(table.items())
+    t = min(max((nu - n0) / (n1 - n0), 0.0), 1.0)
+    return tuple(np.add(np.multiply(v0, 1 - t), np.multiply(v1, t))) if isinstance(v0, tuple) \
+        else v0 * (1 - t) + v1 * t
+
+
+def hardening_shear(H, nu):
+    """Shear stiffness G_o of the non-yielding network for a hardening slope H (units of E_s)."""
+    if H <= 0:
+        return 0.0
+    B, G0 = _fit_at(HARD_FIT, nu)
+    return H / B + G0
+
+
+def plastic_split(nu, G_o):
+    """(G_p, k_o / a, c_o) for E = 1: plastic springs carry shear G_p, the non-yielding network
+    (k2 = k1/4) the rest of K = 5/3 (k_p + k_o)/a and shear G_o = (1 + c_o) k_o / a."""
+    G, Ks = 1 / (2 * (1 + nu)), 1 / (5 * (1 - 2 * nu))
+    ko = Ks - G + G_o
+    if ko < -1e-12 or G_o >= G:
+        raise ValueError(f"bond plasticity needs nu >= 0.25 and G_o < G (nu {nu}, G_o {G_o:.4g})")
+    return G - G_o, max(ko, 0.0), (G_o / ko - 1 if ko > 1e-12 else 0.0)
 
 
 def fcc_sites(n):
@@ -70,13 +115,13 @@ def nu_coefficients(nu):
 
 def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=20, grip=0.6,
           break_strain=0.0, zeta=0.3, periodic=False, offset=(0.0, 0.0, 0.0), nu=0.25,
-          yield_strain=0.0):
+          yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5):
     """Particles, bonds and grips of one specimen. Returns a dict (see write())."""
     from scipy.spatial import cKDTree
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    if yield_strain > 0 and abs(nu - 0.25) > 1e-9:
-        raise ValueError("bond plasticity (bpm/spring/plastic) has no volumetric term: use nu 0.25")
+    if hardening > 0 and yield_strain <= 0:
+        raise ValueError("--hardening needs a yield strain or yield stress")
     cells = np.array(cells, int)
     a = 1.0 / res                                   # FCC cubic cell (cell edge = 1)
     nmax = int(cells.max() * res)
@@ -115,20 +160,41 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
             raise ValueError(f"{surface} {ph}: the solid does not reach both platens")
     # spring constants (per displacement) for E_s = 1: E = 2.5 k1 / a, k2 = k1 / 4,
     # rescaled by the volumetric term's E factor when nu != 0.25
-    c_vol, e_vol = nu_coefficients(nu)
-    k1, k2 = 0.4 * a / e_vol, 0.1 * a / e_vol
-    av = (c_vol * k1 * a / np.sqrt(2), c_vol * k2 * a) if c_vol else None
     m = a**3 / 4                                                   # rho_s = 1
+    overlay, G_o = None, 0.0
+    if yield_strain > 0:                    # plastic springs + non-yielding (volumetric) springs
+        G_o = hardening_shear(hardening, nu)
+        G_p, ko, c_o = plastic_split(nu, G_o)
+        k1, k2, av, c_vol = G_p * a, G_p * a / 4, None, 0.0
+        if ko > 1e-12:
+            ko1, ko2 = ko * a, ko * a / 4
+            overlay = dict(k=(ko1, ko2), c=c_o, G_o=G_o,
+                           av=(c_o * ko1 * a / np.sqrt(2), c_o * ko2 * a) if abs(c_o) > 1e-9 else None)
+        w2 = (12 * (k1 + ko * a * (1 + abs(c_o))) + 6 * (k2 + ko * a / 4 * (1 + abs(c_o)))) / m
+    else:
+        c_vol, e_vol = nu_coefficients(nu)
+        k1, k2 = 0.4 * a / e_vol, 0.1 * a / e_vol
+        av = (c_vol * k1 * a / np.sqrt(2), c_vol * k2 * a) if c_vol else None
+        w2 = (12 * k1 + 6 * k2) * (1 + abs(c_vol)) / m
     g1 = zeta * 2 * np.sqrt(k1 * m / 2)
     g2 = zeta * 2 * np.sqrt(k2 * m / 2)
-    w = np.sqrt((12 * k1 + 6 * k2) * (1 + abs(c_vol)) / m)
+    w = np.sqrt(w2)
     return dict(pos=pos, types=types, bonds=[p1, p2], a=a, m=m, k=(k1, k2), gamma=(g1, g2),
-                av=av, nu=nu, yield_strain=yield_strain,
+                av=av, nu=nu, yield_strain=yield_strain, hardening=hardening, overlay=overlay,
+                yield_scatter=yield_scatter, yield_subtypes=yield_subtypes if yield_scatter > 0 else 1,
                 ecrit=break_strain if break_strain > 0 else 1e6, dt=0.1 / w, cells=cells.tolist(),
                 periodic=periodic, offset=list(map(float, offset)),
                 surface=surface, phase=ph, level=level, density_target=density,
                 density=len(pos) * m / np.prod(cells), removed=int((~big).sum()), res=res,
                 grips=(int((types == 2).sum()), int((types == 3).sum())))
+
+
+def yield_strain_for(sigma_y, nu=0.25, hardening=0.0):
+    """Bond yield strain giving a 0.2 %-offset yield stress sigma_y (units of E_s) of the solid
+    (YIELD_FIT, for --yield-scatter 0.5)."""
+    G_o = hardening_shear(hardening, nu)
+    G_p = plastic_split(nu, G_o)[0]
+    return (sigma_y - 0.049 * G_o) / (_fit_at(YIELD_FIT, nu) * G_p)
 
 
 def physical(E_s=None, rho_s=None, cell=None):
@@ -147,10 +213,48 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None):
     else:
         pad = 2 * s["a"]
         lo, hi = pos.min(0) - pad, pos.max(0) + pad
+    k1, k2 = s["k"]; g1, g2 = s["gamma"]; dt = s["dt"]
+    nsteps = int(round(strain / (erate * dt)))
+    nout = max(10, int(round(0.001 / (erate * dt))))
+    ndump = max(nout, 100 * int(round(dump_every / (erate * dt) / 100)))
+    plastic = s["yield_strain"] > 0
+    style = "bpm/spring/plastic" if plastic else "bpm/spring"
+    kw = " break no smooth no" if s["ecrit"] > 1e5 else ""
+    ec = min(s["ecrit"], 1.0)
+    ov = s.get("overlay")
+    # bond types: (pairs, style, coefficients, comment)
+    table = []
+    nsub = s.get("yield_subtypes", 1) if plastic else 1
+    rng = np.random.default_rng(12345)
+    for shell, (bb, k, g) in enumerate(((b1, k1, g1), (b2, k2, g2))):
+        name = ("first", "second")[shell]
+        if plastic:
+            f_y = np.linspace(1 - s.get("yield_scatter", 0.0), 1 + s.get("yield_scatter", 0.0), nsub)
+            sub = rng.integers(0, nsub, len(bb)) if nsub > 1 else np.zeros(len(bb), int)
+            for j in range(nsub):
+                table.append((bb[sub == j], style, f"{k:.8g} {ec:g} {g:.8g} "
+                              f"{s['yield_strain'] * f_y[j]:.6g}", f"{name} neighbours, yield x {f_y[j]:.3g}"))
+        else:
+            av = f" {s['av'][shell]:.8g}" if s["av"] else ""
+            table.append((bb, style, f"{k:.8g} {ec:g} {g:.8g}{av}", f"{name} neighbours"))
+    if ov:                          # parallel non-yielding springs: bulk modulus and hardening
+        for shell, bb in enumerate((b1, b2)):
+            av = f" {ov['av'][shell]:.8g}" if ov["av"] else ""
+            table.append((bb, "bpm/spring", f"{ov['k'][shell]:.8g} {ec:g} 0.0{av}",
+                          f"{('first', 'second')[shell]} neighbours, non-yielding"))
+    styles = list(dict.fromkeys(t[1] for t in table))
+    vkw = " volume/factor yes" if s["av"] or (ov and ov["av"]) else ""
+    if len(styles) > 1:
+        bstyle = "hybrid " + " ".join(st + kw + (vkw if st == "bpm/spring" else "") for st in styles)
+        coeffs = "\n".join(f"bond_coeff      {i + 1} {st} {c}       # {cm}" for i, (_, st, c, cm) in enumerate(table))
+    else:
+        bstyle = styles[0] + kw + vkw
+        coeffs = "\n".join(f"bond_coeff      {i + 1} {c}       # {cm}" for i, (_, st, c, cm) in enumerate(table))
     with open(os.path.join(out, "tpms.data"), "w") as f:
         f.write(f"mesoscale TPMS {s['surface']} {s['phase']} rho={s['density']:.4f} "
                 f"cells={s['cells']} res={s['res']}{' periodic' if s['periodic'] else ''}\n\n")
-        f.write(f"{len(pos)} atoms\n{len(b1) + len(b2)} bonds\n3 atom types\n2 bond types\n"
+        nb = sum(len(t[0]) for t in table)
+        f.write(f"{len(pos)} atoms\n{nb} bonds\n3 atom types\n{len(table)} bond types\n"
                 f"30 extra bond per atom\n60 extra special per atom\n\n")
         for k, ax in enumerate("xyz"):
             f.write(f"{lo[k]:.6f} {hi[k]:.6f} {ax}lo {ax}hi\n")
@@ -160,28 +264,23 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None):
                      enumerate(zip(types, pos)))
         f.write("\nBonds\n\n")
         k = 0
-        for bt, bb in ((1, b1), (2, b2)):
+        for bt, (bb, *_) in enumerate(table, 1):
             f.writelines(f"{k + j + 1} {bt} {i + 1} {l + 1}\n" for j, (i, l) in enumerate(bb))
             k += len(bb)
-    k1, k2 = s["k"]; g1, g2 = s["gamma"]; dt = s["dt"]
-    nsteps = int(round(strain / (erate * dt)))
-    nout = max(10, int(round(0.001 / (erate * dt))))
-    ndump = max(nout, 100 * int(round(dump_every / (erate * dt) / 100)))
-    plastic = s["yield_strain"] > 0
-    style = "bpm/spring/plastic" if plastic else "bpm/spring"
-    kw = " break no smooth no" if s["ecrit"] > 1e5 else ""
-    kw += " volume/factor yes" if s["av"] else ""
-    ec = min(s["ecrit"], 1.0)
-
-    def coeff(t, k, g, av):
-        extra = f" {s['yield_strain']:.6g}" if plastic else (f" {av:.8g}" if s["av"] else "")
-        return f"bond_coeff      {t} {k:.8g} {ec:g} {g:.8g}{extra}"
+    # LAMMPS (22 Jul 2025) BPM bond history (fix BOND_HISTORY) loses the plastic rest lengths at
+    # neighbour-list rebuilds when two BPM bond styles are hybridised: the stress drops by ~40 % at
+    # the first rebuild. With the second network the lists are built once and never rebuilt.
+    neigh = ("neigh_modify    once yes        # no rebuilds: BPM bond history + bond_style hybrid "
+             "(see meso_tpms.py)" if len(styles) > 1 else "neigh_modify    every 1 delay 0 check yes")
     u = units or {}
     unit_note = (f"# Physical units: E_s = {u['E_s_GPa']:g} GPa, rho_s = {u['rho_s_gcc']:g} g/cm3, "
                  f"cell = {u['cell_m']:g} m -> stress x {u['E_s_GPa']:g} GPa, tau = {u['tau_s']:.4g} s,\n"
                  f"#   erate {erate:g}/tau = {erate / u['tau_s']:.4g} 1/s\n") if u else ""
     material = (f"isotropic, E = 1, Poisson ratio {s['nu']:g}"
-                + (f", bond yield strain {s['yield_strain']:g}" if plastic else ""))
+                + (f", bond yield strain {s['yield_strain']:g}" if plastic else "")
+                + (f" (+-{100 * s.get('yield_scatter', 0):.0f} % spread over {nsub} bond types)" if nsub > 1 else "")
+                + (f", hardening {s['hardening']:g}" if s.get('hardening') else "")
+                + (f"; non-yielding springs: shear G_o = {ov['G_o']:.4g}, volumetric c = {ov['c']:.4g}" if ov else ""))
     head = f"""# Mesoscale compression of a TPMS {'lattice (periodic)' if s['periodic'] else 'block'} (meso_tpms.py): {s['surface']} {s['phase']},
 # relative density {s['density']:.4f}, {s['cells']} cells, FCC res {s['res']} per cell.
 # Normalised units: cell edge = 1, E_s = 1, rho_s = 1 (stress in units of E_s, time in
@@ -197,13 +296,12 @@ newton          on off
 comm_modify     vel yes cutoff {3 * s['a']:.6g}
 special_bonds   lj 0.0 1.0 1.0 coul 1.0 1.0 1.0
 read_data       tpms.data
-bond_style      {style}{kw}
-{coeff(1, k1, g1, s['av'][0] if s['av'] else 0)}       # first neighbours
-{coeff(2, k2, g2, s['av'][1] if s['av'] else 0)}       # second neighbours
+bond_style      {bstyle}
+{coeffs}
 pair_style      bpm/spring
 pair_coeff      * * {k1:.8g} {s['a'] / np.sqrt(2):.8g} {g1:.8g}    # repulsion between unbonded particles
 neighbor        {0.3 * s['a']:.6g} bin
-neigh_modify    every 1 delay 0 check yes
+{neigh}
 timestep        {dt:.6g}
 compute         nb all nbond/atom
 compute         nbt all reduce sum c_nb
@@ -220,6 +318,7 @@ variable        strn  equal (v_lz0-lz)/v_lz0
 variable        stress equal c_pv[3]                           # -sigma_zz: compression positive, units of E_s
 variable        lat   equal 0.5*(lx/v_lx0+ly/v_ly0)-1.0
 fix             int all nve
+fix             mom all momentum 100 linear 1 1 1             # no drift of the whole lattice
 fix             def all deform 1 z erate -${{erate}} remap x
 fix             bar all press/berendsen x 0.0 0.0 2.0 y 0.0 0.0 2.0 couple none modulus {0.5 * s['density']**2:.4g} dilate all
 compute         ke all ke
@@ -336,6 +435,11 @@ def main():
         b.add_argument("--yield-strain", type=float, default=0.0, help="bond yield strain (0 = elastic)")
         b.add_argument("--yield-stress", type=float, default=0.0,
                        help="macroscopic yield stress (units of E_s, or GPa with --E-s); sets --yield-strain")
+        b.add_argument("--hardening", type=float, default=0.0,
+                       help="linear hardening dsigma/deps_p (units of E_s, or GPa with --E-s)")
+        b.add_argument("--yield-scatter", type=float, default=0.5,
+                       help="bond yield strains spread uniformly over mean x (1 +- this), avoids "
+                            "simultaneous yielding of identical bonds (0 = all equal)")
         b.add_argument("--break-strain", type=float, default=0.0, help="bond failure strain (0 = elastic)")
         b.add_argument("--zeta", type=float, default=0.3, help="bond damping, fraction of critical")
         b.add_argument("--E-s", type=float, help="solid Young's modulus, GPa (physical units)")
@@ -352,10 +456,11 @@ def main():
     cells = a.cells * 3 if len(a.cells) == 1 else a.cells
     units = physical(a.E_s, a.rho_s, a.cell_size)
     erate = a.erate or (1e-4 if a.periodic else 1e-3)
+    scale = a.E_s if a.E_s else 1.0                                # GPa -> units of E_s
+    H = a.hardening / scale
     ys = a.yield_strain
     if a.yield_stress:
-        sy = a.yield_stress / (a.E_s if a.E_s else 1.0)            # in units of E_s
-        ys = sy / YIELD_CAL
+        ys = yield_strain_for(a.yield_stress / scale, a.nu, H)
     combos = ([(a.surface, a.phase, a.density)] if a.cmd == "build" else
               [("solid", "solid", 1.0)] +                  # reference, same set-up
               [(s, p, d) for s in a.surfaces for p in a.phases for d in a.densities])
@@ -364,7 +469,8 @@ def main():
             a.out, "solid" if surf == "solid" else f"{surf}_{ph}_rho{int(round(100 * dens)):03d}")
         try:
             s = build(surf, ph, dens, cells, a.res, break_strain=a.break_strain, zeta=a.zeta,
-                      periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys)
+                      periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys, hardening=H,
+                      yield_scatter=a.yield_scatter)
         except ValueError as e:
             print(f"SKIP {e}")
             continue

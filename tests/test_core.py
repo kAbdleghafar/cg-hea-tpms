@@ -583,8 +583,21 @@ class TestMeso(unittest.TestCase):
         self.assertEqual(M.nu_coefficients(0.25), (0.0, 1.0))
         with self.assertRaises(ValueError):
             M.nu_coefficients(0.5)
-        with self.assertRaises(ValueError):
-            M.build("solid", "solid", 1.0, (1, 1, 1), 4, nu=0.3, yield_strain=0.01)
+        with self.assertRaises(ValueError):                             # plasticity needs nu >= 0.25
+            M.build("solid", "solid", 1.0, (1, 1, 1), 4, nu=0.2, yield_strain=0.01)
+        # plastic + non-yielding networks: shear and bulk moduli add up to E = 1, nu = 0.37
+        H = 2.5 / 65.75
+        hp = M.build("solid", "solid", 1.0, (1, 1, 1), 4, periodic=True, nu=0.37,
+                     yield_strain=0.0065, hardening=H)
+        a, ov = hp["a"], hp["overlay"]
+        G_p, ko = hp["k"][0] / a, ov["k"][0] / a
+        self.assertAlmostEqual(G_p + (1 + ov["c"]) * ko, 1 / (2 * 1.37))
+        self.assertAlmostEqual(5 / 3 * (G_p + ko), 1 / (3 * (1 - 0.74)))
+        self.assertAlmostEqual((1 + ov["c"]) * ko, M.hardening_shear(H, 0.37))
+        self.assertAlmostEqual(ov["av"][0], ov["c"] * ov["k"][0] * a / 2**0.5)
+        eps = M.yield_strain_for(0.0102, 0.37, H)
+        self.assertAlmostEqual(4.05 * G_p * eps + 0.049 * M.hardening_shear(H, 0.37), 0.0102)
+        self.assertIsNone(M.build("solid", "solid", 1.0, (1, 1, 1), 4, yield_strain=0.005)["overlay"])
         with tempfile.TemporaryDirectory() as d:
             u = M.physical(65.75, 6.23, 1e-3)
             self.assertAlmostEqual(u["wave_speed_m_s"], (65.75e9 / 6230) ** 0.5)
@@ -602,6 +615,15 @@ class TestMeso(unittest.TestCase):
             run = read(os.path.join(d, "b", "in.compress"))
             self.assertIn("bond_style      bpm/spring/plastic break no smooth no", run)
             self.assertIn(" 0.005       # first neighbours", run)
+            self.assertIn("neigh_modify    every 1 delay 0 check yes", run)
+            M.write(hp, os.path.join(d, "c"), erate=2e-4, strain=0.01)
+            run = read(os.path.join(d, "c", "in.compress"))
+            self.assertIn("bond_style      hybrid bpm/spring/plastic break no smooth no "
+                          "bpm/spring break no smooth no volume/factor yes", run)
+            self.assertIn("neigh_modify    once yes", run)
+            self.assertIn("# first neighbours, non-yielding", run)
+            self.assertEqual(len(read(os.path.join(d, "c", "tpms.data")).split("Bonds")[1].split()) // 4,
+                             2 * sum(len(b) for b in hp["bonds"]))
         # the offset moves the TPMS pattern relative to the block faces
         g0 = M.build("neovius", "network", 0.4, (2, 2, 2), 8)
         g1 = M.build("neovius", "network", 0.4, (2, 2, 2), 8, offset=(0.5, 0.5, 0.5))

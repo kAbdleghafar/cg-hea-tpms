@@ -293,8 +293,66 @@ The model and loading differ, so read these differences with care:
   network at ρ = 0.4 touches each platen through thin necks only (288 particles, against about
   1,700 for most geometries), hence its steep exponent; the primitive network is affected to a
   lesser degree. Use 3 × 3 × 3 cells or more to reduce face effects.
-- **Elastic only by default:** there is no plasticity, and breaking is optional. The model is for
-  stiffness and elastic buckling, not for the plastic collapse of a metal lattice.
+- **Elastic only by default:** plasticity (below) is opt-in, and breaking is optional.
+
+### Options: periodic lattice, Poisson ratio, plasticity with hardening, physical units
+
+| Option | What it does |
+|---|---|
+| `--periodic` | Infinite lattice: periodic in x, y and z. z is compressed with `fix deform`; x and y are held at zero stress (Berendsen barostat). The stress is −p_zz of the cell, with no platens and no face effects. Default rate 10⁻⁴; the barostat lags at 10⁻³. |
+| `--cells 3` / `--offset 0.5 0.5 0.5` | Larger blocks, and a shift of the TPMS pattern relative to the faces. |
+| `--nu 0.37` | Poisson ratio other than 0.25. Pair springs always give C₁₂ = C₄₄ (Cauchy), hence ν = 0.25. The many-body volumetric term of `bpm/spring` (`volume/factor`, a_v = c·k·r₀) changes only the shear stiffness: G = 1 + c and K = 5/3 (units k₁/a), so ν = (3 − 2c)/(2(6 + c)). The stiffnesses are rescaled so E stays 1. A periodic solid gives ν 0.369 for 0.37. |
+| `--yield-stress`, `--hardening` | Bond plasticity with linear strain hardening (next paragraph). Both take GPa with `--E-s`. |
+| `--E-s 65.75 --rho-s 6.23 --cell-size 1e-3` | Physical units: `analyze` prints E* in GPa and the rate in s⁻¹ (10⁻⁴ per τ is 325 s⁻¹ for 1 mm cells). |
+
+**Plasticity with strain hardening.** Every bonded pair has two springs in parallel:
+- **Plastic spring** (`bpm/spring/plastic`): perfectly plastic. Its rest length follows the
+  deformation once the bond strain passes its yield strain. Yield strains are spread over
+  ×(1 ± 0.5) in 5 bond types (`--yield-scatter`), so identical bonds do not all yield at once.
+  These springs carry shear stiffness G − G_o.
+- **Non-yielding spring** (`bpm/spring` with the volumetric term): carries the rest of the bulk
+  modulus and a shear stiffness G_o.
+
+Once the plastic springs yield, the solid keeps G_o, which is the hardening. Because most of
+the bulk stiffness is in the non-yielding network, any ν ≥ 0.25 works, and plastic flow nearly
+conserves volume (periodic solid at 10 % strain: ΔV = −2.5 % for ν 0.37, against −7.6 % with
+ν 0.25, where the plastic springs carry the bulk modulus too).
+
+**Calibration.** Fitted on periodic solids, linear in ν between the two fitted values:
+- 0.2 % yield: σ_y = A(ν)·G_p·ε_p + 0.049·G_o, with A = 3.42 (ν 0.25) and 4.05 (ν 0.37).
+- Hardening, measured over 4–11.5 % strain: H = B(ν)·(G_o − G₀(ν)).
+
+`--yield-stress` and `--hardening` invert these relations.
+
+**Inputs from experiment, not MD.** The yield stress and hardening come from the bulk
+compression test of the alloy (`examples/experiment/`, corrected for machine compliance).
+The test gives a 0.2 % yield of 670 MPa and a hardening of about 2.5 GPa from 4 to 24 %.
+They do not come from the MD polycrystal: its 2.5 GPa yield reflects a nanocrystal at
+10⁸ s⁻¹ and is unreliable for the alloy. The elastic constants (E_s = 65.75 GPa, ν 0.37)
+are from MD.
+
+Check with a periodic solid at ν 0.37, `--yield-stress 0.67 --hardening 2.5 --E-s 65.75`:
+
+| | Model | Experiment |
+|---|---|---|
+| 0.2 % yield | 691 MPa | 670 MPa |
+| Hardening (4–11.5 %) | 2.54 GPa | 2.5 GPa |
+| Stress at 2 / 5 / 10 % | 798 / 961 / 1091 MPa | 777 / 881 / 1013 MPa |
+
+The model's elastic-plastic knee is sharper than the test's, so the model runs 3–9 % high
+beyond the knee.
+
+**LAMMPS issue and workaround.** The two networks need `bond_style hybrid` of two BPM styles.
+In LAMMPS 22 Jul 2025, the BPM bond history (`fix BOND_HISTORY`, which matches bonds by
+partner atom only) loses the plastic springs' rest lengths when neighbour lists are rebuilt:
+- A periodic solid's stress dropped by about 40 % at the first rebuild (~1.7 % strain).
+- The drop happened with or without duplicate pairs.
+- The same input with no rebuild gave a smooth curve.
+
+These runs therefore use `neigh_modify once yes` (lists built once). Bonds are unaffected,
+but new contacts between unbonded particles are not detected. That is fine at small and
+moderate strain; it is not suitable for densification. Plain perfectly plastic runs (ν 0.25,
+no hardening, one bond style) rebuild normally.
 
 ## What FCC vs BCC changes
 
