@@ -7,7 +7,8 @@ against strain-hardening bonds, with an optional experimental bulk curve on the 
         --experiment examples/experiment/TiZrNb_A1_compression_corrected.csv --E-s 65.75 \
         --out examples/meso_results/meso_hardening
 
-Writes <out>.csv (stress at fixed strains, 0.2 % yield, peak, flow slope, volume change) and
+Writes <out>.csv (stress at fixed strains, 0.2 % yield, peak, flow slope at 3-5 %, change of the
+cell volume at the last point) and
 <out>.png (one panel per specimen, stress in MPa).
 """
 import argparse, csv, os, sys
@@ -42,14 +43,14 @@ def main():
         e, s, lat = load(d)
         r = dict(specimen=p, model=l)
         for x in STRAINS:
-            r[f"MPa_at_{100 * x:g}%"] = round(float(np.interp(x, e, s)) * S, 1) if e[-1] >= x else ""
+            r[f"MPa_at_{100 * x:g}%"] = round(float(np.interp(x, e, s)) * S, 1) if e[-1] >= x - 1e-3 else ""
         r["yield_0.2%_MPa"] = round(M.yield_stress(os.path.join(d, "stress_strain.txt")) * S, 1)
         r["peak_MPa"] = round(float(s.max()) * S, 1)
         r["strain_at_peak"] = round(float(e[np.argmax(s)]), 4)
-        w = (e > 0.04) & (e < min(0.08, e[-1]))
-        r["slope_4-8%_GPa"] = round(float(np.polyfit(e[w], s[w], 1)[0]) * a.E_s, 2) if w.sum() > 3 else ""
-        i = np.argmin(abs(e - min(0.08, e[-1])))
-        r["dV_at_end_%"] = round(100 * ((1 - e[i]) * (1 + lat[i]) ** 2 - 1), 2)
+        w = (e > 0.03) & (e < 0.05)
+        r["slope_3-5%_GPa"] = round(float(np.polyfit(e[w], s[w], 1)[0]) * a.E_s, 2) if w.sum() > 3 else ""
+        i = len(e) - 1
+        r["cell_dV_at_end_%"] = round(100 * ((1 - e[i]) * (1 + lat[i]) ** 2 - 1), 2)
         rows.append(r)
     with open(a.out + ".csv", "w", newline="") as f:
         wr = csv.DictWriter(f, fieldnames=list(rows[0]))

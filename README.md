@@ -342,6 +342,28 @@ Check with a periodic solid at ν 0.37, `--yield-stress 0.67 --hardening 2.5 --E
 The model's elastic-plastic knee is sharper than the test's, so the model runs 3–9 % high
 beyond the knee.
 
+**Hardening against the earlier perfectly plastic runs.** Set-up: periodic lattices, ρ = 0.5,
+1 cell, `--res 20`, 650 s⁻¹ for 1 mm cells, all with a 0.67 GPa yield
+(`examples/meso_results/meso_hardening.csv` and `.png`, made with
+`examples/meso_plastic_compare.py`). The ν 0.37 runs were stopped at 5 %.
+
+| MPa | Perfectly plastic ν 0.25: at 4 % / 8 % / peak | Hardening ν 0.25: at 4 % / 8 % | Hardening ν 0.37: at 4 % |
+|---|---|---|---|
+| Solid | 518 / 716 / 833 at 1.8 % (collapses) | 912 / 1034 | 924 |
+| Gyroid network | 162 / 161 / 164 at 5.5 % | 182 / 210 | 190 |
+| Gyroid sheet | 186 / 171 / 186 at 4.1 % | 215 / 242 | 227 |
+| Primitive network | 73 / 135 / 147 at 6.3 % (collapses) | 206 / 240 | 261 |
+
+- **Same initial yield:** gyroid network 113 → 118 MPa, gyroid sheet 156 → 151 MPa (0.2 % offset).
+- **No softening with hardening:** without hardening the lattices peak at 4–6 % and then soften.
+  With hardening they keep rising, and at 8 % they carry 30–80 % more stress.
+- **Collapse removed:** the perfectly plastic solid and primitive network collapse in bursts
+  (the perfectly plastic bond lattice has no tangent stiffness left and compacts). The
+  non-yielding network removes this.
+- **Effect of ν 0.37 instead of 0.25:** +4–5 % for the gyroids at 4 %, but +27 % for the
+  primitive network. Its struts and nodes are loaded under multiaxial stress, so its plastic
+  response depends on the solid's ν.
+
 **LAMMPS issue and workaround.** The two networks need `bond_style hybrid` of two BPM styles.
 In LAMMPS 22 Jul 2025, the BPM bond history (`fix BOND_HISTORY`, which matches bonds by
 partner atom only) loses the plastic springs' rest lengths when neighbour lists are rebuilt:
