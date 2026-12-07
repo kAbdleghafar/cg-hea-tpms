@@ -1,0 +1,16 @@
+architecture,phase,rho,E_rel,E_GPa
+diamond,network,0.4,0.1011,6.65
+diamond,network,0.5,0.1586,10.43
+diamond,network,0.6,0.2377,15.63
+gyroid,network,0.4,0.1156,7.60
+gyroid,network,0.5,0.1892,12.44
+gyroid,network,0.6,0.2815,18.51
+gyroid,sheet,0.4,0.1501,9.87
+gyroid,sheet,0.5,0.2266,14.90
+gyroid,sheet,0.6,0.3132,20.59
+iwp,network,0.4,0.1816,11.94
+iwp,network,0.5,0.2522,16.58
+iwp,network,0.6,0.3325,21.86
+primitive,network,0.4,0.2231,14.67
+primitive,network,0.5,0.3223,21.19
+primitive,network,0.6,0.4193,27.57
