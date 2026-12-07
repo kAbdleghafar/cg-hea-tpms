@@ -1,0 +1,4 @@
+case,block_2x2x2,block_3x3x3,periodic,block_2x2x2_offset05,E_rel_MD
+gyroid_network_rho050,0.1941,0.1918,0.1875,,0.1892
+primitive_network_rho050,0.2856,0.2858,0.2885,,0.3223
+neovius_network_rho040,0.0742,0.07,,0.0652,

@@ -295,6 +295,39 @@ The model and loading differ, so read these differences with care:
   lesser degree. Use 3 × 3 × 3 cells or more to reduce face effects.
 - **Elastic only by default:** plasticity (below) is opt-in, and breaking is optional.
 
+### Periodic lattices, Poisson ratio and block size (elastic)
+
+Set-up: periodic lattices, 1 cell, `--res 20`, rate 10⁻⁴, five MD geometries at ρ 0.4 / 0.5 / 0.6,
+with the solid at ν 0.25 and at ν 0.37 (the alloy's value from MD). Data:
+`examples/meso_results/meso_periodic_nu.csv` (E*/E_s, E* in GPa, lattice Poisson ratio,
+difference from MD) and `meso_block_size.csv`.
+
+| E*/E_s at ρ 0.4 / 0.5 / 0.6 | Periodic ν 0.25 | Periodic ν 0.37 | MD (40 nm) | ν 0.37 vs MD |
+|---|---|---|---|---|
+| Gyroid network | 0.115 / 0.188 / 0.281 | 0.117 / 0.192 / 0.287 | 0.116 / 0.189 / 0.282 | +1.5 to +2.0 % |
+| Gyroid sheet | 0.155 / 0.225 / 0.308 | 0.156 / 0.227 / 0.312 | 0.150 / 0.227 / 0.313 | −0.5 to +3.7 % |
+| Diamond network | 0.106 / 0.169 / 0.253 | 0.104 / 0.166 / 0.250 | 0.101 / 0.159 / 0.238 | +3.3 to +5.1 % |
+| IWP network | 0.196 / 0.273 / 0.362 | 0.202 / 0.280 / 0.370 | 0.182 / 0.252 / 0.333 | +11 % |
+| Primitive network | 0.198 / 0.289 / 0.389 | 0.206 / 0.300 / 0.403 | 0.223 / 0.322 / 0.419 | −8 to −4 % |
+
+- **Effect of ν on stiffness:** small. Going from ν 0.25 to 0.37 changes E*/E_s by −1.6 % to
+  +4.2 %: diamond goes down, the primitive network goes up most. The lattices' own Poisson
+  ratio rises by 0.03–0.06.
+- **Mesoscale vs MD:** the mean |difference| is 5.3 % at ν 0.25 and 5.0 % at ν 0.37.
+  - The primitive network gets closer to MD (−11 → −8 %).
+  - The IWP network moves further away (+8 → +11 %).
+  - The remaining gaps come from the geometry and from MD-only effects (grains, strut
+    surfaces), not from ν.
+- **Periodic lattice vs 2 × 2 × 2 block:** the clamped block is stiffer by 2–4 % for the
+  gyroid and diamond networks. It is softer by 5–8 % for the gyroid sheet and the IWP network
+  (walls and struts cut at the faces), and equal for the primitive network.
+- **Block size and face position:**
+  - **Gyroid and primitive networks (ρ 0.5):** going from 2 × 2 × 2 to 3 × 3 × 3 cells
+    changes E*/E_s by −1.2 % and 0 %.
+  - **Neovius network (ρ 0.4):** it is face-sensitive. E*/E_s is 0.074 (2 × 2 × 2), 0.070
+    (3 × 3 × 3) and 0.065 (2 × 2 × 2 shifted by half a cell).
+  - Prefer the periodic test for lattice moduli.
+
 ### Options: periodic lattice, Poisson ratio, plasticity with hardening, physical units
 
 | Option | What it does |
