@@ -540,6 +540,77 @@ class TestRemoveDoubles(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+@unittest.skipUnless(importlib.util.find_spec("scipy") and importlib.util.find_spec("matplotlib"),
+                     "needs SciPy and matplotlib")
+class TestMesoAnimate(unittest.TestCase):
+    """examples/meso_animate.py: local strain estimator and frame rendering."""
+
+    @staticmethod
+    def _module():
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples"))
+        import meso_animate
+        return meso_animate
+
+    @staticmethod
+    def _fcc(n, a):
+        g = np.stack(np.meshgrid(*[np.arange(n)] * 3, indexing="ij"), -1).reshape(-1, 3)
+        basis = np.array([[0, 0, 0], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5]])
+        return a * (g[:, None, :] + basis[None]).reshape(-1, 3)
+
+    def test_affine_strain_is_exact_inside(self):
+        A = self._module()
+        a = 0.1
+        X0 = self._fcc(6, a)
+        pairs = A.neighbour_pairs(X0, a)
+        g = 0.04                                                  # simple shear x-z
+        F = np.array([[1, 0, g], [0, 1, 0], [0, 0, 1.0]])
+        eta = A.local_shear_strain(X0, X0 @ F.T, pairs, a)
+        exact = np.sqrt(g**2 / 4 + g**4 / 12)
+        inner = np.all((X0 > 1.5 * a) & (X0 < X0.max(0) - 1.5 * a), axis=1)
+        np.testing.assert_allclose(eta[inner], exact, rtol=1e-9)
+        self.assertTrue(np.all(np.abs(eta - exact) < 0.1 * exact))  # surfaces within 10 %
+        self.assertTrue(np.allclose(A.local_shear_strain(X0, X0 + 0.3, pairs, a), 0))  # rigid shift
+        # periodic: wrapped coordinates of a uniaxially compressed box give the same strain
+        box = np.array([[0, 6 * a]] * 3)
+        pp = A.neighbour_pairs(X0, a, box)
+        L0 = box[:, 1] - box[:, 0]
+        Fz = np.diag([1, 1, 0.97])
+        x = np.mod(X0 @ Fz.T + 0.05, L0 * np.diag(Fz))
+        eta = A.local_shear_strain(X0, x, pp, a, L0, L0 * np.diag(Fz))
+        Ez = 0.5 * (0.97**2 - 1)
+        np.testing.assert_allclose(eta, np.sqrt(2 * Ez**2 / 6), rtol=1e-9)
+
+    def test_render_synthetic_run(self):
+        import json, tempfile, shutil
+        A = self._module()
+        a = 0.1
+        X0 = self._fcc(4, a)
+        typ = np.ones(len(X0), int)
+        typ[X0[:, 2] < 0.05] = 2
+        typ[X0[:, 2] > X0[:, 2].max() - 0.05] = 3
+        tmp = tempfile.mkdtemp()
+        try:
+            json.dump(dict(a=a, cells=[1, 1, 1], surface="solid", nu=0.25, n_particles=len(X0),
+                           strain=0.02, periodic=False), open(os.path.join(tmp, "meso.json"), "w"))
+            with open(os.path.join(tmp, "tpms.dump"), "w") as f:
+                for step, e in ((0, 0.0), (100, 0.01), (200, 0.02)):
+                    x = X0 * [1, 1, 1 - e]
+                    f.write(f"ITEM: TIMESTEP\n{step}\nITEM: NUMBER OF ATOMS\n{len(x)}\n"
+                            "ITEM: BOX BOUNDS ss ss ss\n" + "0 0.4\n" * 3 + "ITEM: ATOMS id type x y z c_nb\n")
+                    for i, (t, p) in enumerate(zip(typ, x)):
+                        f.write(f"{i + 1} {t} {p[0]} {p[1]} {p[2]} 12\n")
+                f.write("ITEM: TIMESTEP\n300\nITEM: NUMBER OF ATOMS\n256\n")   # truncated frame
+            np.savetxt(os.path.join(tmp, "stress_strain.txt"),
+                       [[s, s / 1e4, s / 1e4] for s in range(0, 201, 20)], header="step strain stress")
+            out = os.path.join(tmp, "anim")
+            A.main([tmp, "--out", out, "--frames-only", "--size", "6.4", "3.6"])
+            self.assertEqual(sorted(os.listdir(out + "_frames")), ["f0000.png", "f0001.png", "f0002.png"])
+            self.assertEqual(A.default_titles(json.load(open(os.path.join(tmp, "meso.json"))))[0],
+                             "solid block, 1 × 1 × 1 cells: mesoscale compression")
+        finally:
+            shutil.rmtree(tmp)
+
+
 @unittest.skipUnless(importlib.util.find_spec("scipy"), "needs SciPy")
 class TestMeso(unittest.TestCase):
     """meso_tpms.py: bonded-particle specimens (FCC, first + second neighbour springs)."""

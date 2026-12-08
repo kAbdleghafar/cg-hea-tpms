@@ -27,6 +27,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/polycrystal/` | Atomsk recipe for 30 nm and 40 nm BCC polycrystal templates (same grain size), with the exact grain files used |
 | `examples/remove_doubles.py` | Fast equivalent of Atomsk's `-rmd` (remove-doubles) for multi-million-atom templates (needs SciPy) |
 | `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
+| `examples/meso_animate.py`, `docs/tutorial_mesoscale_animation.md` | Animation of a mesoscale run (particles coloured by local shear strain, live stress-strain curve) and a step-by-step tutorial |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -255,6 +256,11 @@ slower rate, including laboratory tests.
   ρ = 0.5), so 10⁻³ is quasi-static.
 - **Resolution:** from 12 to 16 to 20, the network converges within about 1 %. The sheet, with
   its thin walls, is about 2 % below the extrapolated value at `--res 20`.
+
+**Animation.** `examples/meso_animate.py RUN_DIR --gif` renders a run as MP4/GIF: particles
+coloured by local von Mises shear strain, with the stress–strain curve alongside. Build with
+`--dump-every 0.0025` for a frame every 0.25 % strain. Step-by-step:
+[docs/tutorial_mesoscale_animation.md](docs/tutorial_mesoscale_animation.md).
 
 ### Ti-Zr-Nb results (2 × 2 × 2 cells, `--res 20`, rate 10⁻³)
 

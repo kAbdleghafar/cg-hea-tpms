@@ -430,6 +430,8 @@ def main():
         b.add_argument("--erate", type=float, help="strain rate per tau (default 1e-3; 1e-4 with --periodic, "
                        "which needs the box to follow the load)")
         b.add_argument("--strain", type=float, default=0.05)
+        b.add_argument("--dump-every", type=float, default=0.01,
+                       help="strain between tpms.dump frames (0.01; 0.0025 for a smooth animation)")
         b.add_argument("--nu", type=float, default=0.25,
                        help="Poisson ratio of the solid (!= 0.25 adds the volumetric bond term)")
         b.add_argument("--yield-strain", type=float, default=0.0, help="bond yield strain (0 = elastic)")
@@ -474,7 +476,7 @@ def main():
         except ValueError as e:
             print(f"SKIP {e}")
             continue
-        m = write(s, out, erate, a.strain, units=units)
+        m = write(s, out, erate, a.strain, a.dump_every, units=units)
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))
