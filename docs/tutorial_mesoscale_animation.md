@@ -8,6 +8,41 @@ its local shear strain, with the stress–strain curve drawn alongside.
 
 Full resolution: [meso_gyroid_3x3x3.mp4](meso_gyroid_3x3x3.mp4) (1280 × 720).
 
+## The animation in plain words
+
+**The model.** The lattice is built from about 54,000 tiny balls, each tied to its
+neighbours by small springs. The block is squashed slowly from the top.
+
+**The colours.**
+- **Blue:** the springs are only stretched a little and would spring back, like a paperclip
+  bent slightly.
+- **Yellow to red:** the metal has bent permanently, like a paperclip bent too far.
+- **Grey:** the top and bottom plates that do the squashing.
+
+**The graph.** How hard we push (up) against how much the block is squashed (across).
+- **Steep start:** the block is stiff and still springy (all blue).
+- **Bend in the curve at about 100–150 MPa:** permanent bending begins, and yellow and red
+  appear.
+- **Slow rise after that:** bent metal gets harder to bend further, as a paperclip resists
+  more where it was already bent. The block keeps carrying more load instead of collapsing.
+
+**The zig-zag red pattern.** The gyroid is a twisted scaffold. The thin necks where struts
+join are the weakest links and give way first. Every cell is the same, so the pattern repeats
+through the whole block, and the damage spreads evenly instead of one layer crushing.
+
+**Why it matters for an implant.**
+- **The solid alloy is too stiff:** about 66 GPa.
+- **The lattice is much softer:** 8.3 GPa, a little below the 10–20 GPa usually quoted for
+  cortical bone and well above spongy bone.
+- **Why softer helps:** an implant much stiffer than the bone around it takes the load for
+  the bone, and unloaded bone weakens over time.
+- **How it fails:** under overload the lattice bends gradually rather than snapping.
+
+**The 14 MPa at the start of the curve.** This is like pushing through honey. The simulation
+squashes faster than a real test, which adds a small extra resistance. Subtract about 13 MPa
+from the stresses read off the curve to get the behaviour of the metal itself (details under
+*Reading the gyroid result*).
+
 The steps are:
 
 1. Build the specimen and the LAMMPS input (`meso_tpms.py build`).
