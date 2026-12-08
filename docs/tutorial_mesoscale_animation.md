@@ -129,9 +129,21 @@ Rendering the 60 frames of this run takes about 1 minute (about 1 s per frame fo
 | `--max-frames N` | all | Stop after N frames (a quick test: `--max-frames 3 --frames-only`). |
 | `--fps`, `--hold` | 12, 2 s | Video frame rate, and how long the last frame is held. |
 | `--title`, `--subtitle` | from `meso.json` | Text lines at the top. |
-| `--size W H` | 12.8 7.2 | Figure size in inches at 100 dpi. |
+| `--layout portrait` | `wide` | 1080 × 1350 (4:5) for social-media feeds such as LinkedIn: lattice on top, curve below, larger text. |
+| `--no-values` | | Hide the stress numbers and show only the curve's shape, e.g. for a qualitative run. |
+| `--size W H` | from `--layout` | Figure size in inches at 100 dpi. |
 | `--frames-only` | | Write the PNGs only, no ffmpeg. |
 | `--gif` | | Also write a GIF. |
+
+**A version for LinkedIn or other feeds** (portrait, slower, plain-language text):
+
+```bash
+python3 examples/meso_animate.py gyroid3 --out gyroid3_linkedin --layout portrait --fps 10 --hold 3 \
+    --title "Gyroid lattice of Ti-Zr-Nb alloy under compression" \
+    --subtitle "Mesoscale simulation: 3 × 3 × 3 cells, 50 % solid. Colour shows local shear strain: blue = elastic (springs back), yellow to red = permanently deformed."
+```
+
+Publish stress values only from a converged run (`--res 20`); for a `--res 10` run add `--no-values`.
 
 ## How the picture is made
 

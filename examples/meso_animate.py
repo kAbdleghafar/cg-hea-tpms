@@ -137,7 +137,12 @@ def main(argv=None):
     p.add_argument("--max-frames", type=int, default=0, help="stop after this many frames (0 = all)")
     p.add_argument("--fps", type=int, default=12, help="video frame rate (12)")
     p.add_argument("--hold", type=float, default=2.0, help="seconds to hold the last frame (2)")
-    p.add_argument("--size", nargs=2, type=float, default=(12.8, 7.2), help="figure size, inches (at 100 dpi)")
+    p.add_argument("--layout", choices=["wide", "portrait"], default="wide",
+                   help="wide: 1280 x 720, lattice left, curve right; portrait: 1080 x 1350 (4:5, for "
+                        "social-media feeds), lattice on top, curve below, larger text")
+    p.add_argument("--size", nargs=2, type=float, help="figure size, inches at 100 dpi (default from --layout)")
+    p.add_argument("--no-values", action="store_true",
+                   help="hide stress values (axis numbers and read-out): show the curve's shape only")
     p.add_argument("--gif", action="store_true", help="also write OUT.gif (800 px wide)")
     p.add_argument("--frames-only", action="store_true", help="write the PNG frames, no video")
     a = p.parse_args(argv)
@@ -167,7 +172,20 @@ def main(argv=None):
     R = camera(a.az, a.el)
     cmap = colors.LinearSegmentedColormap.from_list("steelheat", CMAP)
     norm = colors.Normalize(0, a.vmax)
-    W, H = a.size
+    portrait = a.layout == "portrait"
+    W, H = a.size or ((10.8, 13.5) if portrait else (12.8, 7.2))
+    if portrait:                                        # [left, bottom, width, height] in figure fractions
+        box_lat, box_cb, box_ss = [0.02, 0.33, 0.96, 0.52], [0.2, 0.315, 0.6, 0.011], [0.15, 0.06, 0.78, 0.16]
+        txt_title = (0.05, 0.965, 21)
+        txt_e, txt_s, fs_read, fs_ax = (0.15, 0.245), (0.55, 0.245), 21, 15
+        import textwrap
+        title = "\n".join(textwrap.wrap(title, 64))
+        subtitle = "\n".join(textwrap.wrap(subtitle, 110))
+        txt_sub = (0.05, 0.965 - 0.03 * (title.count("\n") + 1) - 0.008, 13)
+    else:
+        box_lat, box_cb, box_ss = [0.0, 0.02, 0.6, 0.86], [0.08, 0.07, 0.4, 0.018], [0.66, 0.2, 0.31, 0.55]
+        txt_title, txt_sub = (0.03, 0.93, 17), (0.03, 0.895, 11)
+        txt_e, txt_s, fs_read, fs_ax = (0.66, 0.8), (0.66, 0.76), 16, 12
     X0 = pairs = None
     k = 0
     for n, (step, box, d) in enumerate(read_frames(os.path.join(a.run, "tpms.dump"))):
@@ -197,7 +215,7 @@ def main(argv=None):
         s_now = float(np.interp(step, steps_ss, sig_ss))
 
         fig = plt.figure(figsize=(W, H), dpi=100, facecolor=BG)
-        ax = fig.add_axes([0.0, 0.02, 0.6, 0.86])
+        ax = fig.add_axes(box_lat)
         ax.set_facecolor(BG)
         ax.set_xlim(-lim[0], lim[0])
         ax.set_ylim(-lim[1], lim[1])
@@ -209,15 +227,15 @@ def main(argv=None):
         size = (a.marker * spacing / np.sqrt(2) * px * 72 / fig.dpi) ** 2
         ax.scatter(P[order, 0], P[order, 1], c=col[order], s=size, linewidths=0, rasterized=True)
 
-        fig.text(0.03, 0.93, title, color="white", fontsize=17, weight="bold")
-        fig.text(0.03, 0.895, subtitle, color=DIM, fontsize=11)
-        cax = fig.add_axes([0.08, 0.07, 0.4, 0.018])
+        fig.text(*txt_title[:2], title, color="white", fontsize=txt_title[2], weight="bold", va="top")
+        fig.text(*txt_sub[:2], subtitle, color=DIM, fontsize=txt_sub[2], va="top")
+        cax = fig.add_axes(box_cb)
         cb = fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, orientation="horizontal", extend="max")
-        cb.set_label("local von Mises shear strain", color=FG, fontsize=11)
-        cb.ax.tick_params(colors=FG, labelsize=10)
+        cb.set_label("local von Mises shear strain", color=FG, fontsize=fs_ax - 1)
+        cb.ax.tick_params(colors=FG, labelsize=fs_ax - 2)
         cb.outline.set_edgecolor("#46606b")
 
-        bx = fig.add_axes([0.66, 0.2, 0.31, 0.55])
+        bx = fig.add_axes(box_ss)
         bx.set_facecolor(BG)
         bx.plot(100 * eps_ss, sig_ss, color="#46606b", lw=1.5)
         m = steps_ss <= step
@@ -225,15 +243,18 @@ def main(argv=None):
         bx.plot([100 * e_now], [s_now], "o", color=ACCENT, ms=8)
         bx.set_xlim(0, 100 * meta.get("strain", eps_ss.max()))
         bx.set_ylim(min(0, sig_ss.min()), sig_ss.max() * 1.12)
-        bx.set_xlabel("strain (%)", color=FG, fontsize=12)
-        bx.set_ylabel(f"stress ({sunit})", color=FG, fontsize=12)
-        bx.tick_params(colors=FG, labelsize=10)
+        bx.set_xlabel("strain (%)", color=FG, fontsize=fs_ax)
+        bx.set_ylabel("stress" if a.no_values else f"stress ({sunit})", color=FG, fontsize=fs_ax)
+        bx.tick_params(colors=FG, labelsize=fs_ax - 2)
+        if a.no_values:
+            bx.set_yticklabels([])
         for sp in bx.spines.values():
             sp.set_color("#46606b")
         bx.grid(color=GRID, lw=0.6)
         fmt = f"{s_now:5.0f} MPa" if units else f"{s_now:.4f} E_s"
-        fig.text(0.66, 0.8, f"strain  {100 * e_now:5.2f} %", color="white", fontsize=16, family="monospace")
-        fig.text(0.66, 0.76, f"stress  {fmt}", color="white", fontsize=16, family="monospace")
+        fig.text(*txt_e, f"strain  {100 * e_now:5.2f} %", color="white", fontsize=fs_read, family="monospace")
+        if not a.no_values:
+            fig.text(*txt_s, f"stress  {fmt}", color="white", fontsize=fs_read, family="monospace")
         fig.savefig(os.path.join(fdir, f"f{k:04d}.png"), facecolor=BG)
         plt.close(fig)
         print(f"frame {k:3d}  step {step:7d}  strain {100 * e_now:5.2f} %  stress {s_now:8.4g} {sunit}  "
