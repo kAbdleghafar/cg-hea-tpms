@@ -32,8 +32,9 @@ through the whole block, and the damage spreads evenly instead of one layer crus
 
 **Why it matters for an implant.**
 - **The solid alloy is too stiff:** about 66 GPa.
-- **The lattice is much softer:** 8.3 GPa, a little below the 10–20 GPa usually quoted for
-  cortical bone and well above spongy bone.
+- **The lattice is much softer:** about 12.6 GPa (converged elastic value for this gyroid),
+  within the 10–20 GPa usually quoted for cortical bone and well above spongy bone. The
+  coarse animation run reads lower (below).
 - **Why softer helps:** an implant much stiffer than the bone around it takes the load for
   the bone, and unloaded bone weakens over time.
 - **How it fails:** under overload the lattice bends gradually rather than snapping.
@@ -70,7 +71,7 @@ python3 meso_tpms.py build --surface gyroid --phase network --density 0.5 --cell
 |---|---|---|
 | `--surface gyroid --phase network --density 0.5` | gyroid network, 50 % solid | The architecture. Any surface, `network` or `sheet`, and any density work the same way. |
 | `--cells 3` | 3 × 3 × 3 TPMS cells | A block large enough for collective deformation bands to form. |
-| `--res 10` | 10 FCC lattice cells per TPMS cell | 54,020 particles: about 2.5 particles across the thinnest ligaments. That is enough for a picture and keeps the run near 50 minutes. For converged moduli use `--res 20` (about 8 × more particles). |
+| `--res 10` | 10 FCC lattice cells per TPMS cell | 54,020 particles: about 2.5 particles across the thinnest ligaments. That is enough for a picture and keeps the run near 50 minutes, but it is not converged: it underestimates the stiffness by about 22 % (below). For numbers use `--res 20` (8 × more particles, about 16 × the run time). |
 | `--nu 0.37` | Poisson ratio of the solid | The MD value for the alloy. |
 | `--yield-stress 0.67 --hardening 2.5` | GPa | 0.2 % yield and linear hardening from the bulk compression test (`examples/experiment/`). They are not taken from MD, whose nanocrystal plasticity is unreliable. |
 | `--E-s 65.75 --rho-s 6.23 --cell-size 1e-3` | GPa, g/cm³, m | Physical units: stresses in MPa, rate in s⁻¹. |
@@ -159,8 +160,28 @@ block (3 × 3 cells), in MPa when physical units are set.
 
 ## Reading the gyroid result
 
-The run gives E* = 0.126 E_s = 8.3 GPa and a 0.2 % offset yield of 116 MPa. The stress is
-173 MPa at 5 % strain, 198 MPa at 10 % and 207 MPa at 15 %. In the video:
+The run gives a slope of 0.125 E_s = 8.2 GPa (0.1–0.5 % strain) and a 0.2 % offset yield
+of 116 MPa. The stress is 173 MPa at 5 % strain, 198 MPa at 10 % and 207 MPa at 15 %.
+
+**These numbers are too low; use the video for the pattern, not for values.** Elastic runs of
+the same 3 × 3 × 3 block (ν 0.37 and 0.25 give the same result) show why:
+
+| Run | E*/E_s | E* (GPa) |
+|---|---|---|
+| `--res 10`, elastic | 0.150 | 9.9 |
+| `--res 14`, elastic | 0.166 | 10.9 |
+| `--res 20`, elastic (`examples/meso_results/meso_block_size.csv`) | 0.192 | 12.6 |
+| `--res 10`, with plasticity (this run) | 0.125 | 8.2 |
+
+- **Resolution:** with only about 2.5 particles across the thinnest necks, `--res 10`
+  misses about 22 % of the stiffness. The iso-level that gives ρ = 0.5 also drifts as the
+  grid gets coarser (−0.07 at `--res 10`, +0.01 at `--res 20`), so the struts' shape changes.
+- **Early yield:** the necks start to yield within the fitting range, which lowers the slope
+  by another 17 %.
+- The stresses after yield are probably low by a similar amount. A `--res 20` rerun
+  (about 430,000 particles) gives the converged curve.
+
+In the video:
 
 - **Up to about 1 % strain: elastic.** Strain already concentrates at the narrowest ligament
   necks, where η reaches 0.02–0.03. Elsewhere it stays below 0.01.
