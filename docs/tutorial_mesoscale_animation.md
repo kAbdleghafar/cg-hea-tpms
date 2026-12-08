@@ -4,7 +4,9 @@ This tutorial runs a mesoscale compression of a 3 × 3 × 3 gyroid network block
 Ti43.75Zr28.125Nb28.125 and turns it into a video. The video shows each particle coloured by
 its local shear strain, with the stress–strain curve drawn alongside.
 
-<!-- animation: meso_gyroid_3x3x3.gif (added with the finished run) -->
+![Gyroid network, 3 × 3 × 3 cells, compressed to 15 %](meso_gyroid_3x3x3.gif)
+
+Full resolution: [meso_gyroid_3x3x3.mp4](meso_gyroid_3x3x3.mp4) (1280 × 720).
 
 The steps are:
 
@@ -33,7 +35,7 @@ python3 meso_tpms.py build --surface gyroid --phase network --density 0.5 --cell
 |---|---|---|
 | `--surface gyroid --phase network --density 0.5` | gyroid network, 50 % solid | The architecture. Any surface, `network` or `sheet`, and any density work the same way. |
 | `--cells 3` | 3 × 3 × 3 TPMS cells | A block large enough for collective deformation bands to form. |
-| `--res 10` | 10 FCC lattice cells per TPMS cell | 54,020 particles: about 2.5 particles across the thinnest ligaments. That is enough for a picture and keeps the run near 40 minutes. For converged moduli use `--res 20` (about 8 × more particles). |
+| `--res 10` | 10 FCC lattice cells per TPMS cell | 54,020 particles: about 2.5 particles across the thinnest ligaments. That is enough for a picture and keeps the run near 50 minutes. For converged moduli use `--res 20` (about 8 × more particles). |
 | `--nu 0.37` | Poisson ratio of the solid | The MD value for the alloy. |
 | `--yield-stress 0.67 --hardening 2.5` | GPa | 0.2 % yield and linear hardening from the bulk compression test (`examples/experiment/`). They are not taken from MD, whose nanocrystal plasticity is unreliable. |
 | `--E-s 65.75 --rho-s 6.23 --cell-size 1e-3` | GPa, g/cm³, m | Physical units: stresses in MPa, rate in s⁻¹. |
@@ -46,7 +48,7 @@ The output folder contains `meso.json` (all model parameters), `data.tpms` and `
 
 ```bash
 cd gyroid3
-lmp -in in.compress -log log.lammps          # ~119,000 steps; about 40 min on one core
+lmp -in in.compress -log log.lammps          # ~119,000 steps; about 50 min on one core
 cd ..
 ```
 
@@ -77,7 +79,7 @@ It writes:
 - `gyroid3_anim.mp4`: H.264 at 12 frames per second, holding the last frame for 2 s.
 - `gyroid3_anim.gif`: 800 px wide (with `--gif`).
 
-Rendering takes about 1–2 s per frame for 54,000 particles.
+Rendering the 60 frames of this run takes about 1 minute (about 1 s per frame for 54,000 particles).
 
 **Options**
 
@@ -122,17 +124,29 @@ block (3 × 3 cells), in MPa when physical units are set.
 
 ## Reading the gyroid result
 
-- **Up to about 1 % strain:** the block is elastic. Strain concentrates only at the
-  narrowest ligament necks, where η reaches 0.02–0.03 while the rest stays below 0.01.
-- **Yield:** the necks yield first. Plastic shear then spreads along the struts that are
-  inclined to the loading axis.
-- **Hardening:** with 2.5 GPa hardening the stress keeps rising after yield. The deformation
-  stays spread over many struts and does not localise in a single crushing layer, as it does
-  in a perfectly plastic model (README, *Hardening against the earlier perfectly plastic
-  runs*).
-- **Limits of the run:** `neigh_modify once yes` (README, *LAMMPS issue and workaround*) means
-  that new contacts between struts are not detected. The run is valid until struts touch,
-  which is well beyond 15 % for this density. Do not use it for densification.
+The run gives E* = 0.126 E_s = 8.3 GPa and a 0.2 % offset yield of 116 MPa. The stress is
+173 MPa at 5 % strain, 198 MPa at 10 % and 207 MPa at 15 %. In the video:
+
+- **Up to about 1 % strain: elastic.** Strain already concentrates at the narrowest ligament
+  necks, where η reaches 0.02–0.03. Elsewhere it stays below 0.01.
+- **1–3 %: yield.** The necks yield first. The plastic zones grow into zig-zag (chevron) bands
+  that follow the gyroid's helical struts. The curve bends over between about 100 and 150 MPa.
+- **Beyond 3 %: hardening.** The stress keeps rising with the 2.5 GPa hardening of the solid.
+  The bands repeat in every cell, through the whole height, so the deformation stays spread
+  over the block. No single layer crushes, as happens in a perfectly plastic model (README,
+  *Hardening against the earlier perfectly plastic runs*).
+- **Strain levels.** At 15 % strain, 1 % of the particles exceed η = 0.25. The colour scale
+  stops at 0.08; the arrow on the colour bar marks that redder means ≥ 0.08. Use
+  `--vmax 0.2` to resolve the band cores.
+- **Start of the curve.** The stress starts at about 14 MPa, not zero, and the offset does not
+  fade: a line fitted over 0.1–0.6 % strain has an intercept of 13 MPa. At step 0 the
+  particles are given a linear velocity ramp between the grips (no start-up shock), and the
+  damped bonds resist that velocity gradient. This is a viscous stress, about 0.2 % of E_s at
+  this rate. It shifts the curve up but does not change the slope (E*). It does add roughly
+  13 MPa to the stresses read off the curve, including the yield. A slower `--erate` reduces it.
+- **Limits of the run.** `neigh_modify once yes` (README, *LAMMPS issue and workaround*) means
+  that new contacts between struts are not detected. Up to 15 % no struts touch in this run.
+  Do not use the set-up for densification.
 
 ## Other runs
 

@@ -212,7 +212,7 @@ def main(argv=None):
         fig.text(0.03, 0.93, title, color="white", fontsize=17, weight="bold")
         fig.text(0.03, 0.895, subtitle, color=DIM, fontsize=11)
         cax = fig.add_axes([0.08, 0.07, 0.4, 0.018])
-        cb = fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, orientation="horizontal")
+        cb = fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, orientation="horizontal", extend="max")
         cb.set_label("local von Mises shear strain", color=FG, fontsize=11)
         cb.ax.tick_params(colors=FG, labelsize=10)
         cb.outline.set_edgecolor("#46606b")
