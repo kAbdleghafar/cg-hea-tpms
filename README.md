@@ -29,6 +29,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
 | `examples/meso_animate.py`, `docs/tutorial_mesoscale_animation.md` | Animation of a mesoscale run (particles coloured by local shear strain, live stress-strain curve) and a step-by-step tutorial |
 | `examples/meso_proof.sh`, `examples/meso_proof_analyze.py` | Scaling proof test: does a lattice's stress-strain curve scale with its solid's yield and Poisson ratio? |
+| `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -371,11 +372,34 @@ Spread across each test, (max − min)/mean:
 - **The measured solid yield is lower than requested.** It is about 4–12 % below the requested
   value, because the yield scatter rounds the knee. Use the measured value.
 
+**Follow-up: higher resolution and larger strain.** Run with `bash examples/meso_proof_hires.sh`
+(16 runs). All runs use rate 10⁻⁴: 5× and 10× faster rates raise the post-yield stress by 4 % and
+8–9 %.
+
+![high-resolution check](examples/meso_results/proof_hires_check.png)
+
+*Resolution 20 vs 14, to 5 % strain:*
+- **The collapse holds.** Spreads at `--res 20`: yield 0.3–5.7 %; ν 2.2–4.6 % for the gyroid
+  ρ 0.3 and 3.4–10 % for the primitive network.
+- **The primitive network ρ 0.5 is converged.** K moves by +1–2 %, the same for every material.
+- **The thin gyroid network ρ 0.3 is not.** K falls by 2–6 % (E*/E_s by up to 7 %). Use
+  `--res 20` for thin walls.
+- **Solids don't depend on resolution.** Periodic solids at res 10 and res 14 agree within 0.1 %.
+
+*Res 14 to 15 % strain (σ_y/E_s 0.004 vs 0.010):*
+- **Gyroid networks (ρ 0.5 and 0.3) scale all the way.** K changes by ≤ 5 % between the two
+  alloys up to 15 % strain.
+- **The primitive network ρ 0.5 does not.** The stronger alloy peaks at 9.6 % strain and loses
+  half its stress by 15 %, a collapse of the cell. The weaker alloy keeps hardening to 15 %.
+  - The knockdown scaling holds only up to that collapse.
+  - The collapse strain depends on the alloy, probably on its hardening relative to its yield.
+    Both runs use H/E_s 0.038, so H/σ_y is 4.3 vs 9.9.
+  - The σ_y/E_s 0.010 case is the Ti-Zr-Nb alloy of this repository.
+
 **Limits:**
-- Single cells at `--res 14` read about 13 % low in absolute E*/E_s; the comparisons between
-  runs are unaffected.
-- One hardening ratio (H/E_s 0.038).
-- Strain to 5 % only.
+- Single periodic cells. A multi-cell block allows more collapse modes and may collapse earlier.
+- One hardening slope (H/E_s 0.038), so yield and relative hardening change together in test A.
+- No fracture.
 
 ### Options: periodic lattice, Poisson ratio, plasticity with hardening, physical units
 
