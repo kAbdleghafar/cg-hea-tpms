@@ -28,6 +28,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/remove_doubles.py` | Fast equivalent of Atomsk's `-rmd` (remove-doubles) for multi-million-atom templates (needs SciPy) |
 | `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
 | `examples/meso_animate.py`, `docs/tutorial_mesoscale_animation.md` | Animation of a mesoscale run (particles coloured by local shear strain, live stress-strain curve) and a step-by-step tutorial |
+| `examples/meso_proof.sh`, `examples/meso_proof_analyze.py` | Scaling proof test: does a lattice's stress-strain curve scale with its solid's yield and Poisson ratio? |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -333,6 +334,48 @@ difference from MD) and `meso_block_size.csv`.
   - **Neovius network (ρ 0.4):** it is face-sensitive. E*/E_s is 0.074 (2 × 2 × 2), 0.070
     (3 × 3 × 3) and 0.065 (2 × 2 × 2 shifted by half a cell).
   - Prefer the periodic test for lattice moduli.
+
+### Scaling test: can one lattice result serve every alloy?
+
+`bash examples/meso_proof.sh WORK` then `python3 examples/meso_proof_analyze.py WORK`.
+
+**Set-up:**
+- 25 periodic single cells (`--res 14`), compressed to 5 % strain.
+- Five materials: σ_y/E_s 0.004, 0.007 and 0.010 at ν 0.37 (test A); ν 0.30, 0.37 and 0.42 at
+  σ_y/E_s 0.010 (test B).
+- Five geometries: solid, gyroid network, gyroid sheet and primitive network at ρ 0.5, and a
+  gyroid network at ρ 0.3.
+- Each lattice is divided by its own solid's stress at the same ε/ε_y, which gives a
+  "knockdown" K(ε/ε_y).
+
+![scaling proof](examples/meso_results/proof_collapse.png)
+
+Spread across each test, (max − min)/mean:
+
+| | E*/E_s | K at ε_y | K at 2ε_y | K at 4ε_y |
+|---|---|---|---|---|
+| **A: yield varied 2.5×** | 0 % (exact) | 0.4–4.2 % | 0.2–5.2 % | 1.9–3.7 % |
+| **B: ν 0.30–0.42** | 4.3–8.2 % | 3.2–7.7 % | 1.6–10.4 % | 1.5–10.6 % |
+
+**What the test shows:**
+- **Yield scales out.** A lattice's curve is its solid's curve multiplied by a knockdown K that
+  depends on the geometry, within about 5 %. The input is therefore the alloy's own bulk
+  stress-strain curve.
+- **The 0.2 % offset yield does not scale.** Its lattice/solid ratio drifts by up to 11 % in
+  bending-dominated lattices. The offset is a fixed strain, so it is a different fraction of ε_y
+  for each alloy. Compare lattices at the same ε/ε_y instead.
+- **ν stays an input.** Going from ν 0.30 to 0.42 raises E*/E_s by 4–8 %. It also raises the
+  primitive network's plateau by about 10 %, and the curve is smooth in ν.
+- **The calibration holds outside its fitted range.** Requested σ_y/E_s 0.010 gives a measured
+  0.2 %-offset yield of 0.00894 / 0.00876 / 0.00854 at ν 0.30 / 0.37 / 0.42.
+- **The measured solid yield is lower than requested.** It is about 4–12 % below the requested
+  value, because the yield scatter rounds the knee. Use the measured value.
+
+**Limits:**
+- Single cells at `--res 14` read about 13 % low in absolute E*/E_s; the comparisons between
+  runs are unaffected.
+- One hardening ratio (H/E_s 0.038).
+- Strain to 5 % only.
 
 ### Options: periodic lattice, Poisson ratio, plasticity with hardening, physical units
 
