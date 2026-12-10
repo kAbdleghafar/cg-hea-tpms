@@ -701,6 +701,107 @@ class TestMeso(unittest.TestCase):
         self.assertNotEqual(g0["grips"], g1["grips"])
 
 
+@unittest.skipUnless(importlib.util.find_spec("scipy"), "needs SciPy")
+class TestMesoGeometry(unittest.TestCase):
+    """meso_geometry.py: voxel (µCT) import and defect generators."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        import meso_tpms, meso_geometry
+        cls.M, cls.G = meso_tpms, meso_geometry
+
+    def test_fcc_sites_anisotropic(self):
+        cube = self.M.fcc_sites(5)
+        cube = cube[np.all(cube < [3, 5, 4], axis=1)]
+        np.testing.assert_array_equal(self.M.fcc_sites((3, 5, 4)), cube)
+
+    def test_voxel_round_trip(self):
+        G, M = self.G, self.M
+        img = G.voxelize_tpms("gyroid", "network", 0.4, (1, 1, 1), 1 / 100)
+        self.assertEqual(img.shape, (100, 100, 100))
+        design = M.build("gyroid", "network", 0.4, (1, 1, 1), 12)
+        scan = M.build(res=12, voxels=dict(img=img, voxel_size=1 / 100))
+        self.assertEqual(scan["surface"], "voxels")
+        a = {tuple(np.round(p, 6)) for p in design["pos"]}
+        b = {tuple(np.round(p, 6)) for p in scan["pos"]}
+        self.assertGreater(len(a & b) / len(a | b), 0.98)
+        # grey, blurred and noisy image: Otsu's threshold still recovers the solid
+        grey = G.voxelize_tpms("gyroid", "network", 0.4, (1, 1, 1), 1 / 50, blur=1.0, noise=0.1)
+        sites = M.fcc_sites(12) / 12 + 1 / 48
+        m, thr = G.voxel_solid(grey, sites, 1 / 50)
+        self.assertTrue(60 < thr < 200, thr)
+        self.assertLess(abs(m.mean() - 0.4), 0.03)
+        with self.assertRaises(ValueError):
+            M.build(res=12, periodic=True, voxels=dict(img=img, voxel_size=1 / 100))
+
+    def test_file_formats(self):
+        G = self.G
+        img = (np.arange(4 * 5 * 6).reshape(4, 5, 6) % 251).astype(np.uint8)     # stored z, y, x
+        with tempfile.TemporaryDirectory() as d:
+            np.save(os.path.join(d, "a.npy"), img)
+            np.savez(os.path.join(d, "a.npz"), img)
+            img.tofile(os.path.join(d, "a.raw"))
+            for f, kw in (("a.npy", {}), ("a.npz", {}), ("a.raw", dict(raw_shape=(4, 5, 6)))):
+                np.testing.assert_array_equal(G.load_voxels(os.path.join(d, f), **kw), img.transpose(2, 1, 0))
+            np.testing.assert_array_equal(G.load_voxels(os.path.join(d, "a.npy"), order="xyz"), img)
+            if importlib.util.find_spec("PIL"):
+                from PIL import Image
+                pages = [Image.fromarray(s) for s in img]
+                pages[0].save(os.path.join(d, "a.tif"), save_all=True, append_images=pages[1:])
+                np.testing.assert_array_equal(G.load_voxels(os.path.join(d, "a.tif")), img.transpose(2, 1, 0))
+            with self.assertRaises(ValueError):
+                G.load_voxels(os.path.join(d, "a.raw"))
+
+    def test_surface_defects(self):
+        G = self.G
+        a = 1 / 16
+        pos = self.M.fcc_sites(16) * a + a / 4
+        f = core.SURFACES["gyroid"](*(2 * np.pi * pos.T))
+        solid = core.solid_mask(f, "network", core.level_for_density(f, "network", 0.4))
+        np.testing.assert_array_equal(G.surface_defects(pos, solid, a, (1, 1, 1)), solid)
+        n = [G.surface_defects(pos, solid, a, (1, 1, 1), thickness=t).sum() for t in (-0.06, 0.0, 0.06)]
+        self.assertTrue(n[0] < solid.sum() == n[1] < n[2], n)
+        box = np.ones(3)
+        r1 = G.surface_defects(pos, solid, a, box, roughness=0.05, corr=0.1, seed=4, box=box)
+        r2 = G.surface_defects(pos, solid, a, box, roughness=0.05, corr=0.1, seed=4, box=box)
+        np.testing.assert_array_equal(r1, r2)
+        changed = r1 != solid
+        self.assertTrue(0.02 < changed.mean() < 0.3, changed.mean())
+        # only sites near the surface change
+        d = G.signed_distance(pos, solid, a, box=box)
+        self.assertLess(np.abs(d[changed]).max(), 0.05 * 4 + a)
+
+    def test_pores_and_powder(self):
+        G, M = self.G, self.M
+        s = M.build("primitive", "network", 0.5, (1, 1, 1), 16, periodic=True,
+                    defects=dict(porosity=0.05, pore_radius=0.08, powder=0.04, powder_radius=0.07, seed=1))
+        d = s["defects"]
+        self.assertAlmostEqual(d["porosity_achieved"], 0.05, delta=0.01)
+        self.assertAlmostEqual(d["powder_achieved"], 0.04, delta=0.01)
+        self.assertGreater(d["pores"], 3)
+        self.assertGreater(d["powder_particles"], 3)
+        # a fully solid reference is never given defects
+        self.assertIsNone(M.build("solid", "solid", 1.0, (1, 1, 1), 6, defects=dict(porosity=0.1))["defects"])
+
+    def test_cli(self):
+        import subprocess
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with tempfile.TemporaryDirectory() as d:
+            run = lambda *a: subprocess.run([sys.executable, os.path.join(root, "meso_tpms.py"), *a],
+                                            capture_output=True, text=True, check=True).stdout
+            run("voxelize", "--surface", "primitive", "--density", "0.5", "--cells", "1", "--voxel-size", "25",
+                "--blur", "0.7", "--out", os.path.join(d, "p.tif"))
+            out = run("build", "--voxels", os.path.join(d, "p.tif"), "--voxel-size", "25", "--res", "10",
+                      "--porosity", "0.03", "--pore-radius", "120", "--out", os.path.join(d, "run"))
+            self.assertIn("defects:", out)
+            meta = json.load(open(os.path.join(d, "run", "meso.json")))
+            self.assertEqual(meta["voxels"]["shape"], [40, 40, 40])
+            self.assertAlmostEqual(meta["voxels"]["voxel_size"], 0.025)
+            self.assertAlmostEqual(meta["defects"]["pore_radius"], 0.12)
+            self.assertAlmostEqual(meta["density"], 0.5 * 0.97, delta=0.03)
+
+
 class TestConfig(unittest.TestCase):
     def test_json_and_cli(self):
         cfg = core.Config(pair="eam", potential="x.eam.alloy", elements=["Fe", "Ni"],

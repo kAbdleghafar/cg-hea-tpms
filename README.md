@@ -27,6 +27,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/polycrystal/` | Atomsk recipe for 30 nm and 40 nm BCC polycrystal templates (same grain size), with the exact grain files used |
 | `examples/remove_doubles.py` | Fast equivalent of Atomsk's `-rmd` (remove-doubles) for multi-million-atom templates (needs SciPy) |
 | `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
+| `meso_geometry.py` | Mesoscale geometry from a voxel image (µCT scan) and defect generators: wall-thickness error, surface roughness, pores, stuck powder |
 | `examples/meso_animate.py`, `docs/tutorial_mesoscale_animation.md` | Animation of a mesoscale run (particles coloured by local shear strain, live stress-strain curve) and a step-by-step tutorial |
 | `examples/meso_proof.sh`, `examples/meso_proof_analyze.py` | Scaling proof test: does a lattice's stress-strain curve scale with its solid's yield and Poisson ratio? |
 | `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
@@ -400,6 +401,59 @@ Spread across each test, (max − min)/mean:
 - Single periodic cells. A multi-cell block allows more collapse modes and may collapse earlier.
 - One hardening slope (H/E_s 0.038), so yield and relative hardening change together in test A.
 - No fracture.
+
+### Scanned geometry (µCT) and printing defects (`meso_geometry.py`)
+
+The model places particles on lattice sites inside the solid, so geometry and defects need no
+mesh. Lengths are in µm and are converted with the cell edge: `--cell-size` in m, 1 mm if not
+given. The resolution `--res` sets the particle spacing, which is cell edge / res / √2: 35 µm at
+`--res 20`, 18 µm at `--res 40` for a 1 mm cell. A defect smaller than that spacing triggers a
+warning because the model can't represent it.
+
+![defects](docs/meso_defects.png)
+
+```bash
+# a scan: TIFF stack (slices along z), .npy, .npz or .raw; grey values use Otsu's threshold
+python3 meso_tpms.py build --voxels part.tif --voxel-size 15 --cell-size 1e-3 --res 30 --out scan
+#   options: --threshold 120, --voxel-order zyx, --raw-shape Z Y X --raw-dtype uint16
+
+# a designed TPMS written as a "scan", to test the pipeline (--blur and --noise mimic CT)
+python3 meso_tpms.py voxelize --surface gyroid --density 0.3 --cells 2 --voxel-size 20 \
+    --blur 1 --noise 0.15 --out gyroid_ct.tif
+
+# defects on a designed TPMS or on a scan (reproducible with --seed)
+python3 meso_tpms.py build --surface gyroid --density 0.3 --cells 2 --res 30 \
+    --thickness-offset -20 \
+    --roughness 15 --roughness-length 60 \
+    --porosity 0.02 --pore-radius 30 --pore-radius-sd 10 \
+    --powder 0.03 --powder-radius 17.5 --seed 1 --out defects
+```
+
+**What each defect option does:**
+
+| Option | Effect |
+|---|---|
+| `--thickness-offset` | Moves every wall surface by a fixed amount: a print that comes out thicker or thinner than designed. |
+| `--roughness` | A random surface height, given as the rms value and a correlation length. Both offsets act through a lattice estimate of the signed distance to the surface. |
+| `--porosity` | Spherical internal pores, up to a set fraction of the solid. |
+| `--powder` | Powder spheres sunk 30 % into the outside of the wall, up to a set added mass fraction. |
+
+**Checks:**
+- A designed gyroid (ρ 0.3), written as a 20 µm image with blur and grey noise and read back,
+  matches the designed particles at 99.8 % (ρ 0.303 vs 0.300).
+- Pores and powder reach their targets within 0.1 % at `--res 20` and within 0.2 % at `--res 14`.
+- Same `--seed`, same specimen.
+- Builds without these options are byte-identical to before.
+
+**Notes:**
+- A rough surface changes the density a little, by +0.6 to +4.6 % in our tests. Convex walls
+  gain more from outward bumps than they lose to dents.
+- A scan is always a block between grips, never periodic.
+- Defects are never applied to a fully solid reference, so `E*/E_solid` compares a defective
+  lattice with the defect-free alloy.
+- Pieces left disconnected by pores or roughness are removed, as for any geometry.
+- These options make the geometry. They haven't yet been validated against compression tests of
+  printed parts.
 
 ### Options: periodic lattice, Poisson ratio, plasticity with hardening, physical units
 

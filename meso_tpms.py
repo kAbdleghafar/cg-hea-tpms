@@ -29,6 +29,9 @@ Model
                  once yes; see write()), which ignores new contacts between unbonded particles:
                  fine for small and moderate strains, not for densification.
     --break-strain  brittle bond failure.
+    --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
+                 --thickness-offset, --roughness, --porosity and --powder, printing defects on any
+                 geometry (meso_geometry.py). `voxelize` writes a designed TPMS as an image.
   Units are normalised: cell edge = 1, solid modulus E_s = 1, solid density rho_s = 1, so
   stresses are in units of E_s and times in tau = L_cell / sqrt(E_s/rho_s). With --E-s (GPa),
   --rho-s (g/cm3) and --cell-size (m), the inputs and `analyze` also give GPa and 1/s.
@@ -97,9 +100,10 @@ def plastic_split(nu, G_o):
 
 
 def fcc_sites(n):
-    """FCC sites in [0, n)^3 (lattice cell = 1)."""
+    """FCC sites in [0, n)^3, or [0, nx) x [0, ny) x [0, nz) for n = (nx, ny, nz) (lattice cell = 1)."""
     base = np.array([[0, 0, 0], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5]])
-    g = np.array(np.meshgrid(np.arange(n), np.arange(n), np.arange(n), indexing="ij")).reshape(3, -1).T
+    n = np.broadcast_to(np.asarray(n, int), (3,))
+    g = np.array(np.meshgrid(*(np.arange(k) for k in n), indexing="ij")).reshape(3, -1).T
     return (g[:, None, :] + base[None]).reshape(-1, 3)
 
 
@@ -115,25 +119,58 @@ def nu_coefficients(nu):
 
 def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=20, grip=0.6,
           break_strain=0.0, zeta=0.3, periodic=False, offset=(0.0, 0.0, 0.0), nu=0.25,
-          yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5):
-    """Particles, bonds and grips of one specimen. Returns a dict (see write())."""
+          yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5, voxels=None, defects=None):
+    """Particles, bonds and grips of one specimen. Returns a dict (see write()).
+    voxels: dict(img=[x, y, z] array, voxel_size=cell units, threshold=None|value, path=str) takes
+    the solid from an image (a µCT scan) instead of the TPMS equation; `cells` is then ignored and
+    the specimen is the image's extent. defects: dict of meso_geometry options (thickness,
+    roughness, corr, porosity, pore_radius, pore_sd, powder, powder_radius, powder_sd, seed; lengths
+    in cell units), applied to every geometry except a fully solid one."""
     from scipy.spatial import cKDTree
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     if hardening > 0 and yield_strain <= 0:
         raise ValueError("--hardening needs a yield strain or yield stress")
-    cells = np.array(cells, int)
+    import meso_geometry as mg
     a = 1.0 / res                                   # FCC cubic cell (cell edge = 1)
-    nmax = int(cells.max() * res)
-    pos = fcc_sites(nmax) * a + a / 4                                # off the faces
+    vinfo = None
+    if voxels is not None:
+        if periodic:
+            raise ValueError("a scanned specimen is not periodic: drop --periodic")
+        cells = np.array(voxels["img"].shape) * voxels["voxel_size"]   # extent, cell units
+        surface, ph, level = "voxels", "scan", None
+    else:
+        cells = np.array(cells, int)
+    pos = fcc_sites(np.ceil(cells * res - 1e-9).astype(int)) * a + a / 4   # off the faces
     pos = pos[np.all(pos < cells, axis=1)]
-    if surface == "solid":
+    if voxels is not None:
+        keep, thr = mg.voxel_solid(voxels["img"], pos, voxels["voxel_size"], voxels.get("threshold"))
+        vinfo = dict(path=voxels.get("path"), shape=list(voxels["img"].shape),
+                     voxel_size=float(voxels["voxel_size"]), threshold=float(thr))
+    elif surface == "solid":
         keep = np.ones(len(pos), bool); level = None; ph = "solid"
     else:
         f = core.SURFACES[surface](*(2 * np.pi * (pos + np.asarray(offset, float)).T))
         ph = phase
         level = core.level_for_density(f, ph, density)
         keep = core.solid_mask(f, ph, level)
+    dinfo = None
+    if defects and ph != "solid":
+        dfx = dict(defects)
+        seed, box = int(dfx.get("seed", 0)), (cells.astype(float) if periodic else None)
+        n0 = int(keep.sum())
+        keep = mg.surface_defects(pos, keep, a, cells, dfx.get("thickness", 0.0), dfx.get("roughness", 0.0),
+                                  dfx.get("corr", 0.05), seed=seed, box=box)
+        n1 = int(keep.sum())
+        keep, npores = mg.add_pores(pos, keep, a, dfx.get("porosity", 0.0), dfx.get("pore_radius", 0.0),
+                                    dfx.get("pore_sd", 0.0), seed=seed + 1, box=box)
+        n2 = int(keep.sum())
+        keep, npowder = mg.add_powder(pos, keep, a, dfx.get("powder", 0.0), dfx.get("powder_radius", 0.0),
+                                      dfx.get("powder_sd", 0.0), seed=seed + 2, box=box)
+        dinfo = dict(dfx, sites_design=n0, sites_after_surface=n1, sites_after_pores=n2,
+                     sites_final=int(keep.sum()), pores=npores, powder_particles=npowder,
+                     porosity_achieved=1 - n2 / n1 if dfx.get("porosity") else 0.0,
+                     powder_achieved=keep.sum() / n2 - 1 if dfx.get("powder") else 0.0)
     pos = pos[keep]
     t = cKDTree(pos, boxsize=cells.astype(float) if periodic else None)
     p1 = t.query_pairs(a * 0.85, output_type="ndarray")             # first neighbours (a/sqrt2)
@@ -186,7 +223,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
                 periodic=periodic, offset=list(map(float, offset)),
                 surface=surface, phase=ph, level=level, density_target=density,
                 density=len(pos) * m / np.prod(cells), removed=int((~big).sum()), res=res,
-                grips=(int((types == 2).sum()), int((types == 3).sum())))
+                grips=(int((types == 2).sum()), int((types == 3).sum())), voxels=vinfo, defects=dinfo)
 
 
 def yield_strain_for(sigma_y, nu=0.25, hardening=0.0):
@@ -448,17 +485,80 @@ def main():
         b.add_argument("--zeta", type=float, default=0.3, help="bond damping, fraction of critical")
         b.add_argument("--E-s", type=float, help="solid Young's modulus, GPa (physical units)")
         b.add_argument("--rho-s", type=float, help="solid density, g/cm3 (physical units)")
-        b.add_argument("--cell-size", type=float, help="TPMS cell edge, m (physical units)")
+        b.add_argument("--cell-size", type=float, help="TPMS cell edge, m (physical units; also converts the "
+                       "µm lengths below, 1 mm if not given)")
+        if name == "build":
+            v = b.add_argument_group("geometry from a voxel image (µCT scan) instead of --surface")
+            v.add_argument("--voxels", help="3-D image: .npy, .npz, .tif/.tiff stack, .raw")
+            v.add_argument("--voxel-size", type=float, help="voxel edge, µm")
+            v.add_argument("--voxel-order", default="zyx", help="axis order of the stored array (zyx)")
+            v.add_argument("--threshold", type=float, help="grey value separating solid from empty (Otsu)")
+            v.add_argument("--raw-shape", nargs=3, type=int, help=".raw only: shape in the stored order")
+            v.add_argument("--raw-dtype", default="uint8", help=".raw only: numpy dtype (uint8)")
+        d = b.add_argument_group("defects (lengths in µm; not applied to a fully solid specimen)")
+        d.add_argument("--thickness-offset", type=float, default=0.0,
+                       help="added to every wall surface, µm (< 0 thins the walls)")
+        d.add_argument("--roughness", type=float, default=0.0, help="rms surface height, µm")
+        d.add_argument("--roughness-length", type=float, default=50.0, help="roughness correlation length, µm (50)")
+        d.add_argument("--porosity", type=float, default=0.0, help="internal pores, fraction of the solid")
+        d.add_argument("--pore-radius", type=float, default=20.0, help="mean pore radius, µm (20)")
+        d.add_argument("--pore-radius-sd", type=float, default=0.0, help="pore radius standard deviation, µm")
+        d.add_argument("--powder", type=float, default=0.0,
+                       help="powder particles stuck to the surface, added mass fraction of the solid")
+        d.add_argument("--powder-radius", type=float, default=17.5, help="powder particle radius, µm (17.5)")
+        d.add_argument("--powder-radius-sd", type=float, default=0.0, help="powder radius standard deviation, µm")
+        d.add_argument("--seed", type=int, default=0, help="random seed of the defects")
         b.add_argument("--out", required=True)
+    vz = sub.add_parser("voxelize", help="write a designed TPMS as a voxel image (test the µCT import)")
+    vz.add_argument("--surface", default="gyroid", choices=SURFACES)
+    vz.add_argument("--phase", default="network", choices=["network", "sheet"])
+    vz.add_argument("--density", type=float, default=0.5)
+    vz.add_argument("--cells", nargs="+", type=int, default=[2])
+    vz.add_argument("--offset", nargs=3, type=float, default=(0.0, 0.0, 0.0))
+    vz.add_argument("--voxel-size", type=float, default=20.0, help="voxel edge, µm (20)")
+    vz.add_argument("--cell-size", type=float, help="TPMS cell edge, m (1 mm if not given)")
+    vz.add_argument("--blur", type=float, default=0.0, help="partial-volume blur, voxels (Gaussian sigma)")
+    vz.add_argument("--noise", type=float, default=0.0, help="grey noise, fraction of the full range")
+    vz.add_argument("--seed", type=int, default=0)
+    vz.add_argument("--out", required=True, help=".npy, or .tif for a TIFF stack (slices along z)")
     an = sub.add_parser("analyze")
     an.add_argument("files", nargs="+")
     an.add_argument("--fit", nargs=2, type=float, default=(0.002, 0.01))
     a = ap.parse_args()
+    import warnings
+    warnings.formatwarning = lambda msg, *args, **kw: f"  WARNING: {msg}\n"
     if a.cmd == "analyze":
         analyze(a.files, a.fit)
         return
     cells = a.cells * 3 if len(a.cells) == 1 else a.cells
+    cell_um = a.cell_size * 1e6 if a.cell_size else 1000.0          # µm lengths -> cell units
+    if a.cmd == "voxelize":
+        import meso_geometry as mg
+        img = mg.voxelize_tpms(a.surface, a.phase, a.density, cells, a.voxel_size / cell_um, a.offset,
+                               blur=a.blur, noise=a.noise, seed=a.seed)
+        stored = np.transpose(img, (2, 1, 0))                      # zyx, like a scan
+        if a.out.lower().endswith((".tif", ".tiff")):
+            from PIL import Image
+            pages = [Image.fromarray(s) for s in stored]
+            pages[0].save(a.out, save_all=True, append_images=pages[1:])
+        else:
+            np.save(a.out, stored)
+        print(f"{a.out}: {img.shape[0]} x {img.shape[1]} x {img.shape[2]} voxels (x y z) of {a.voxel_size:g} µm, "
+              f"solid fraction {(img > img.max() / 2).mean():.3f}; stored z, y, x")
+        return
     units = physical(a.E_s, a.rho_s, a.cell_size)
+    voxels = defects = None
+    if a.cmd == "build" and a.voxels:
+        import meso_geometry as mg
+        if not a.voxel_size:
+            ap.error("--voxels needs --voxel-size (µm)")
+        voxels = dict(img=mg.load_voxels(a.voxels, a.raw_shape, a.raw_dtype, a.voxel_order),
+                      voxel_size=a.voxel_size / cell_um, threshold=a.threshold, path=os.path.abspath(a.voxels))
+    if a.thickness_offset or a.roughness or a.porosity or a.powder:
+        defects = dict(thickness=a.thickness_offset / cell_um, roughness=a.roughness / cell_um,
+                       corr=a.roughness_length / cell_um, porosity=a.porosity, pore_radius=a.pore_radius / cell_um,
+                       pore_sd=a.pore_radius_sd / cell_um, powder=a.powder, powder_radius=a.powder_radius / cell_um,
+                       powder_sd=a.powder_radius_sd / cell_um, seed=a.seed, cell_um=cell_um)
     erate = a.erate or (1e-4 if a.periodic else 1e-3)
     scale = a.E_s if a.E_s else 1.0                                # GPa -> units of E_s
     H = a.hardening / scale
@@ -474,7 +574,7 @@ def main():
         try:
             s = build(surf, ph, dens, cells, a.res, break_strain=a.break_strain, zeta=a.zeta,
                       periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys, hardening=H,
-                      yield_scatter=a.yield_scatter)
+                      yield_scatter=a.yield_scatter, voxels=voxels, defects=defects)
         except ValueError as e:
             print(f"SKIP {e}")
             continue
@@ -482,6 +582,15 @@ def main():
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))
+        if m.get("voxels"):
+            v = m["voxels"]
+            print(f"    scan {v['shape']} voxels, {v['voxel_size'] * cell_um:g} µm, threshold {v['threshold']:.4g}; "
+                  f"extent {' x '.join(f'{c:.3f}' for c in m['cells'])} cells")
+        if m.get("defects"):
+            d = m["defects"]
+            print(f"    defects: sites {d['sites_design']:,} -> surface {d['sites_after_surface']:,} -> "
+                  f"pores {d['sites_after_pores']:,} ({d['pores']} pores, {100 * d['porosity_achieved']:.2f} %) -> "
+                  f"powder {d['sites_final']:,} ({d['powder_particles']} particles, +{100 * d['powder_achieved']:.2f} %)")
 
 
 def analyze(files, window):
