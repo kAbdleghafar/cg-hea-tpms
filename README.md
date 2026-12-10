@@ -27,14 +27,23 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/polycrystal/` | Atomsk recipe for 30 nm and 40 nm BCC polycrystal templates (same grain size), with the exact grain files used |
 | `examples/remove_doubles.py` | Fast equivalent of Atomsk's `-rmd` (remove-doubles) for multi-million-atom templates (needs SciPy) |
 | `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
-| `meso_geometry.py` | Mesoscale geometry from a voxel image (µCT scan) and defect generators: wall-thickness error, surface roughness, pores, stuck powder |
+| `meso_geometry.py`, `docs/tutorial_scans_defects.md` | Mesoscale geometry from a voxel image (µCT scan) and defect generators (wall-thickness error, surface roughness, pores, stuck powder), with a tutorial |
 | `examples/meso_animate.py`, `docs/tutorial_mesoscale_animation.md` | Animation of a mesoscale run (particles coloured by local shear strain, live stress-strain curve) and a step-by-step tutorial |
-| `examples/meso_proof.sh`, `examples/meso_proof_analyze.py` | Scaling proof test: does a lattice's stress-strain curve scale with its solid's yield and Poisson ratio? |
+| `examples/meso_predict.py` | A new alloy's lattice stress-strain curve from one reference lattice + solid run and the alloy's bulk curve (no new simulation) |
+| `examples/meso_proof.sh`, `examples/meso_proof_analyze.py`, `docs/tutorial_scaling_database.md` | Scaling proof test: does a lattice's stress-strain curve scale with its solid's yield and Poisson ratio? |
 | `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
 | `LICENSE`, `CITATION.cff` | MIT license; citation metadata ("Cite this repository" on GitHub) |
+
+## Tutorials
+
+| Tutorial | What you learn |
+|---|---|
+| [`docs/tutorial_mesoscale_animation.md`](docs/tutorial_mesoscale_animation.md) | Run a mesoscale compression of a 3 × 3 × 3 gyroid and turn it into a video; what the colours and the curve mean |
+| [`docs/tutorial_scans_defects.md`](docs/tutorial_scans_defects.md) | Build specimens from µCT scans; add thin walls, roughness, pores and stuck powder; check, run and compare |
+| [`docs/tutorial_scaling_database.md`](docs/tutorial_scaling_database.md) | Test whether one lattice simulation serves many alloys; predict a new alloy's lattice curve; how this feeds a database |
 
 ## Install
 
@@ -256,7 +265,10 @@ slower rate, including laboratory tests.
 - **Solid block:** E = 1.02–1.025 E_s and ν = 0.250–0.253 at resolutions 12–20. The extra 2 %
   comes from the clamped faces.
 - **Rate:** from 10⁻³ to 3×10⁻⁴ to 10⁻⁴, E*/E_s changes by ≤ 0.6 % (gyroid network and sheet at
-  ρ = 0.5), so 10⁻³ is quasi-static.
+  ρ = 0.5), so 10⁻³ is quasi-static **for the elastic modulus**.
+  - After yield it is not. In periodic plastic runs, 5× and 10× faster than 10⁻⁴ raise the
+    stress by 4 % and 8–9 % (up to 40 % in the first 0.1 % strain).
+  - Use 10⁻⁴ (the `--periodic` default) for yield, plateau and collapse.
 - **Resolution:** from 12 to 16 to 20, the network converges within about 1 %. The sheet, with
   its thin walls, is about 2 % below the extrapolated value at `--res 20`.
 
@@ -264,6 +276,15 @@ slower rate, including laboratory tests.
 coloured by local von Mises shear strain, with the stress–strain curve alongside. Build with
 `--dump-every 0.0025` for a frame every 0.25 % strain. Step-by-step:
 [docs/tutorial_mesoscale_animation.md](docs/tutorial_mesoscale_animation.md).
+
+**Scans, defects and prediction:**
+- **µCT scans:** `--voxels scan.tif --voxel-size 15` builds the specimen from a 3-D image
+  instead of a TPMS equation, and `voxelize` writes a designed TPMS as a test image.
+- **Printing defects:** `--thickness-offset`, `--roughness`, `--porosity` and `--powder` add
+  defects to any geometry ([docs/tutorial_scans_defects.md](docs/tutorial_scans_defects.md)).
+- **Prediction:** `examples/meso_predict.py` turns one reference lattice run into another
+  alloy's lattice curve
+  ([docs/tutorial_scaling_database.md](docs/tutorial_scaling_database.md)).
 
 ### Ti-Zr-Nb results (2 × 2 × 2 cells, `--res 20`, rate 10⁻³)
 
@@ -339,6 +360,9 @@ difference from MD) and `meso_block_size.csv`.
 
 ### Scaling test: can one lattice result serve every alloy?
 
+Step by step, with the prediction tool `examples/meso_predict.py`:
+[`docs/tutorial_scaling_database.md`](docs/tutorial_scaling_database.md).
+
 `bash examples/meso_proof.sh WORK` then `python3 examples/meso_proof_analyze.py WORK`.
 
 **Set-up:**
@@ -403,6 +427,8 @@ Spread across each test, (max − min)/mean:
 - No fracture.
 
 ### Scanned geometry (µCT) and printing defects (`meso_geometry.py`)
+
+Step by step, with checks and worked results: [`docs/tutorial_scans_defects.md`](docs/tutorial_scans_defects.md).
 
 The model places particles on lattice sites inside the solid, so geometry and defects need no
 mesh. Lengths are in µm and are converted with the cell edge: `--cell-size` in m, 1 mm if not
@@ -649,6 +675,12 @@ For a periodic TPMS cell this is the apparent stress of the cellular material.
   is off.
 * No check can detect a wrong MEAM library-element order: take it from the potential's
   documentation.
+* Mesoscale model:
+  * Runs are serial: the `neigh_modify once yes` workaround makes MPI runs wrong, so run several
+    specimens at once instead.
+  * No densification: new contacts are not detected.
+  * No fracture calibration: `--break-strain` is a raw bond strain.
+  * Scans and defects aren't yet validated against compression tests of printed parts.
 
 ## Tests
 

@@ -65,7 +65,9 @@ def _read_tiff(path):
 
 def otsu(img, bins=256):
     """Otsu's threshold of a grey image (between-class variance maximum)."""
-    v = np.asarray(img, float).ravel()
+    img = np.asarray(img)
+    step = max(1, int(np.ceil((img.size / 2e7) ** (1 / 3))))     # subsample large scans
+    v = img[::step, ::step, ::step].astype(np.float32).ravel()
     h, edges = np.histogram(v, bins=bins)
     c = 0.5 * (edges[1:] + edges[:-1])
     w0 = np.cumsum(h); w1 = w0[-1] - w0
@@ -84,10 +86,11 @@ def voxel_solid(img, pos, voxel_size, threshold=None):
     if img.dtype == bool or (threshold is None and np.unique(img[::4, ::4, ::4]).size <= 2):
         lo, hi = img.min(), img.max()
         t = 0.5 if img.dtype == bool else 0.5 * (float(lo) + float(hi))
-        v = map_coordinates(img.astype(np.float32), coords, order=0, mode="nearest")
+        src = img.view(np.uint8) if img.dtype == bool else img        # no float copy of the image
+        v = map_coordinates(src, coords, output=np.float32, order=0, mode="nearest")
         return v > t, t
     t = otsu(img) if threshold is None else float(threshold)
-    v = map_coordinates(img.astype(np.float32), coords, order=1, mode="nearest")
+    v = map_coordinates(img, coords, output=np.float32, order=1, mode="nearest", prefilter=False)
     return v > t, t
 
 

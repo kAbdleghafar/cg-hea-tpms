@@ -615,8 +615,9 @@ def analyze(files, window):
             r[0]["surface"] != "solid", r[0]["surface"], r[0]["phase"], r[0]["density"], r[0]["res"],
             -r[0]["erate"])):
         Er = ref(m)
-        name = "solid" if m["surface"] == "solid" else f"{m['surface']} {m['phase']}"
-        test = "periodic" if m.get("periodic") else f"block{m['cells'][0]}"
+        name = ("solid" if m["surface"] == "solid" else "scan" if m["surface"] == "voxels"
+                else f"{m['surface']} {m['phase']}") + (" +defects" if m.get("defects") else "")
+        test = "periodic" if m.get("periodic") else f"block{m['cells'][0]:g}"
         line = (f"{name:30s} {test:>8s} {m['res']:4d} {m['erate']:7.1e} {m['density']:6.3f} {E:8.4f} "
                 f"{E / Er if Er else float('nan'):10.4f} {r2:6.3f} {nu:6.3f} {smax:10.4g} {sy:8.4g}")
         u = m.get("units")

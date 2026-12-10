@@ -802,6 +802,39 @@ class TestMesoGeometry(unittest.TestCase):
             self.assertAlmostEqual(meta["density"], 0.5 * 0.97, delta=0.03)
 
 
+class TestMesoPredict(unittest.TestCase):
+    """examples/meso_predict.py: lattice curve of a new alloy from a reference K."""
+
+    def test_constant_knockdown_is_recovered(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples"))
+        import meso_predict as P
+
+        def bilinear(e, E, sy, H):
+            return np.where(e < sy / E, E * e, sy + H * (e - sy / E))
+        e = np.linspace(0, 0.15, 1501)
+        with tempfile.TemporaryDirectory() as d:
+            for name, s in (("solid", bilinear(e, 1.0, 0.01, 0.04)), ("lat", 0.2 * bilinear(e, 1.0, 0.01, 0.04))):
+                os.makedirs(os.path.join(d, name))
+                np.savetxt(os.path.join(d, name, "stress_strain.txt"),
+                           np.c_[np.arange(len(e)), e, s, 0 * e, 0 * e, 0 * e], header="step strain stress")
+            # a measured curve in MPa with a lower yield (and a header line): K is applied at the same eps/eps_y
+            new = bilinear(e, 65750.0, 400.0, 2500.0)
+            csv = os.path.join(d, "alloy.csv")
+            np.savetxt(csv, np.c_[e, new], delimiter=",", header="strain,stress_MPa", comments="")
+            K = P.knockdown(os.path.join(d, "lat"), os.path.join(d, "solid"))
+            np.testing.assert_allclose(K[1], 0.2, rtol=1e-9)
+            pred = P.predict(K, *P.curve(csv))
+            ok = np.isfinite(pred)
+            self.assertTrue(0.5 < ok.mean() < 0.7)                  # K reaches x = 15 only: e <= 15 eps_y,new
+            np.testing.assert_allclose(pred[ok], 0.2 * new[ok], rtol=1e-9)
+            sy, E = P.yield_point(*P.curve(csv))
+            self.assertAlmostEqual(E, 65750.0, delta=1.0)
+            self.assertAlmostEqual(sy, 400.0 + 2500 * 0.002 * 65750 / (65750 - 2500), delta=5.0)
+            out = os.path.join(d, "pred.csv")
+            P.main([os.path.join(d, "lat"), os.path.join(d, "solid"), "--alloy", csv, "--out", out])
+            self.assertTrue(os.path.getsize(out) > 100)
+
+
 class TestConfig(unittest.TestCase):
     def test_json_and_cli(self):
         cfg = core.Config(pair="eam", potential="x.eam.alloy", elements=["Fe", "Ni"],

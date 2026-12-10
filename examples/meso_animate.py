@@ -103,10 +103,15 @@ def camera(az_deg, el_deg):
 def default_titles(meta):
     if meta.get("surface") == "solid":
         what = "solid block"
+    elif meta.get("surface") == "voxels":
+        what = f"scanned specimen, ρ {meta.get('density', 0):.2f}"
     else:
         what = f"{meta.get('surface', 'TPMS')} {meta.get('phase', '')}, ρ {meta.get('density', 0):.2f}"
+    if meta.get("defects"):
+        head, _, rho = what.rpartition(", ")
+        what = f"{head} with defects, {rho}"
     cells = meta.get("cells", [])
-    title = f"{what}, {' × '.join(str(c) for c in cells)} cells: mesoscale compression"
+    title = f"{what}, {' × '.join(f'{c:.3g}' for c in cells)} cells: mesoscale compression"
     parts = [f"bonded-particle model, ν {meta.get('nu', 0.25):g}"]
     if meta.get("yield_strain", 0) > 0:
         parts.append("plastic bonds" + (" with hardening" if meta.get("hardening", 0) > 0 else ""))

@@ -222,6 +222,15 @@ In the video:
   `python3 examples/meso_animate.py meso_all/primitive_sheet_0.50`. It takes the title from
   `meso.json`.
 - **Elastic runs:** with no `--yield-*`, strains stay small, so use `--vmax 0.02`.
+- **Scans and defect runs:** runs built with `--voxels` or the defect options animate the same
+  way. The title reads "scanned specimen" and "with defects" (see `tutorial_scans_defects.md`).
 - **Periodic runs (`--periodic`):** coordinates are wrapped. The local strain uses
   minimum-image bonds, so it is correct. Particles that cross a box face jump to the opposite
   face in the picture.
+
+## Related tutorials
+
+- **`tutorial_scans_defects.md`:** specimens from µCT scans, and printing defects (thin walls,
+  roughness, pores, stuck powder).
+- **`tutorial_scaling_database.md`:** whether one lattice simulation serves many alloys, and how
+  to predict a new alloy's lattice curve (`examples/meso_predict.py`).
