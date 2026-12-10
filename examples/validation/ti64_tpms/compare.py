@@ -8,9 +8,15 @@ Simulated stress in MPa: by default the periodic solid run is rescaled so that i
 MPa) is used instead through the knockdown K(strain / yield strain) of examples/meso_predict.py.
 
 The measured strain comes from the crosshead, so its elastic part includes the machine's compliance.
-Both curves are therefore compared against the INELASTIC strain, strain - (stress / E + offset), with E
-the slope of each curve's own loading line (measured: 20-60 % of the first peak; simulated: strain
-1e-4 to 5e-4). Writes WORKDIR/validation.png and WORKDIR/validation.csv and prints the table.
+Two ways around it:
+- Inelastic strain, strain - (stress / E + offset), with E the slope of each curve's own loading line
+  (measured: 20-60 % of the first peak; simulated: strain 1e-4 to 5e-4). Independent of any modulus.
+- Specimen strain, with the machine compliance taken from the model: every specimen was tested on the
+  same machine with the same height and cross-section, so 1/E_apparent = 1/E_lattice + C with one C.
+  C is fitted from the specimens with printed density >= --dense (default 0.35), using the model's
+  lattice modulus (bulk modulus x the simulated elastic slope); its scatter tests the model's stiffness.
+  The measured curves are then corrected: specimen strain = crosshead strain - offset - C x stress.
+Writes WORKDIR/validation.png and WORKDIR/validation.csv and prints the table.
 """
 import argparse, csv, os, sys
 
@@ -26,14 +32,14 @@ COL = {"15": "#9cc3f0", "30": "#4a8fdc", "45": "#0f4a96"}
 
 
 def inelastic(e, s, measured):
-    """Inelastic strain and the fitted loading slope (MPa per unit strain)."""
+    """Inelastic strain, the fitted loading slope (MPa per unit strain) and the strain offset."""
     if measured:
         i = first_peak(e, s)[0]
         m = (np.arange(len(e)) < i) & (s > 0.2 * s[i]) & (s < 0.6 * s[i])
     else:
         m = (e >= 1e-4) & (e <= 5e-4)
     E, b = np.polyfit(e[m], s[m], 1)
-    return e - (s - b) / E, E
+    return e - (s - b) / E, E, -b / E
 
 
 def first_peak(e, s, drop=0.9, emax=0.3):
@@ -45,10 +51,10 @@ def first_peak(e, s, drop=0.9, emax=0.3):
 
 
 def describe(e, s, measured):
-    ein, E = inelastic(e, s, measured)
+    ein, E, e0 = inelastic(e, s, measured)
     ip, ic = first_peak(e, s)
     y = np.where(ein > 0.002)[0]
-    return dict(E=E, ein=ein, sy=float(s[y[0]]) if len(y) else np.nan, peak=float(s[ip]),
+    return dict(E=E, e0=e0, ein=ein, sy=float(s[y[0]]) if len(y) else np.nan, peak=float(s[ip]),
                 ein_peak=float(ein[ip]), ein_collapse=float(ein[ic]) if ic is not None else np.nan,
                 peaked=ic is not None)
 
@@ -60,11 +66,20 @@ def main(argv=None):
     ap.add_argument("--bulk", help="measured bulk curve (strain, MPa) instead of the rescaled solid run")
     ap.add_argument("--E", type=float, help="bulk modulus for --bulk, MPa")
     ap.add_argument("--yield", dest="sy", type=float, help="bulk 0.2 %% yield for --bulk, MPa")
+    ap.add_argument("--bulk-E", type=float, default=110000.0, help="bulk modulus for the lattice moduli, MPa")
+    ap.add_argument("--dense", type=float, default=0.35, help="printed density above which specimens set C")
+    ap.add_argument("--compliance", type=float, help="machine compliance C in 1/GPa instead of fitting it")
     a = ap.parse_args(argv)
     runs = os.path.join(a.workdir, "runs")
     es, ss = curve(os.path.join(runs, "solid"))
-    sy_red, E_red = yield_point(es, ss)
-    scale = a.bulk_yield / sy_red
+    try:
+        sy_red, E_red = yield_point(es, ss)
+        scale = a.bulk_yield / sy_red
+    except ValueError:                                   # solid run not yet past yield: scale by modulus
+        m = (es >= 1e-4) & (es <= 5e-4)
+        E_red = np.polyfit(es[m], ss[m], 1)[0]
+        scale = a.bulk_E / E_red
+        print("note: the solid run has not reached its yield yet; stresses scaled by the bulk modulus")
     geo = {(r["surface"], round(float(r["design_density"]) * 100)): r
            for r in csv.DictReader(open(os.path.join(HERE, "geometry_A.csv")))}
     rows, plots = [], []
@@ -81,6 +96,8 @@ def main(argv=None):
         else:
             e_sim, s_sim = el, sl * scale
         sim = describe(e_sim, s_sim, False)
+        m = (el >= 1e-4) & (el <= 5e-4)
+        E_lat = np.polyfit(el[m], sl[m], 1)[0] / E_red * a.bulk_E          # model lattice modulus, MPa
         em, sm = curve(os.path.join(HERE, f"A_{lab}.csv"))
         exp = describe(em, sm, True)
         g = geo[(surf, int(lab[1:]))]
@@ -91,9 +108,22 @@ def main(argv=None):
                          sim_peak=sim["peak"] if sim["peaked"] else np.nan, sim_max=float(s_sim.max()),
                          exp_ein_peak=exp["ein_peak"], sim_ein_peak=sim["ein_peak"] if sim["peaked"] else np.nan,
                          exp_ein_collapse=exp["ein_collapse"], sim_ein_collapse=sim["ein_collapse"],
-                         exp_E_apparent=exp["E"], sim_E=sim["E"]))
+                         exp_E_apparent=exp["E"], model_E=E_lat))
         plots.append((lab, surf, em, sm, exp, e_sim, s_sim, sim))
 
+    inv = {r["case"]: 1 / r["exp_E_apparent"] - 1 / r["model_E"] for r in rows}        # 1/MPa
+    dense = [inv[r["case"]] for r in rows if r["printed_density"] >= a.dense]
+    C = a.compliance / 1000 if a.compliance is not None else float(np.mean(dense))
+    for r in rows:
+        r["one_over_Eapp_minus_one_over_Emodel_perGPa"] = 1000 * inv[r["case"]]
+        r["implied_E"] = 1 / (1 / r["exp_E_apparent"] - C) if 1 / r["exp_E_apparent"] > C else np.inf
+    print(f"machine compliance C = {1000 * C:.4f} 1/GPa" + ("" if a.compliance is not None else
+          f" (mean of {len(dense)} specimens with printed density >= {a.dense}, sd {1000 * np.std(dense):.4f})"))
+    print(f"{'case':5s} {'rho':>5s} {'E model':>8s} {'E apparent':>10s} {'1/Eapp-1/Emod':>13s} {'E implied':>9s}  (GPa)")
+    for r in rows:
+        print(f"{r['case']:5s} {r['printed_density']:5.3f} {r['model_E'] / 1000:8.1f} {r['exp_E_apparent'] / 1000:10.2f} "
+              f"{r['one_over_Eapp_minus_one_over_Emodel_perGPa']:13.4f} {r['implied_E'] / 1000:9.1f}")
+    print()
     hdr = (f"{'case':5s} {'rho':>5s} {'sim eps':>7s} | {'yield exp':>9s} {'sim':>6s} {'ratio':>5s} | "
            f"{'peak exp':>8s} {'sim':>6s} | {'inel. strain at peak exp':>24s} {'sim':>6s} | "
            f"{'collapse exp':>12s} {'sim':>6s}")
@@ -118,14 +148,16 @@ def main(argv=None):
                 continue
             c = COL[lab[1:]]
             rho = next(r["printed_density"] for r in rows if r["case"] == lab)
-            ax.plot(100 * exp["ein"], sm, color=c, lw=2, label=f"test, printed ρ {rho:.2f}")
-            ax.plot(100 * sim["ein"], s_sim, color=c, lw=2, ls="--", label="model")
-        ax.set(title=title, xlabel="inelastic strain (%)", ylabel="stress (MPa)", xlim=(-0.5, 20))
+            ax.plot(100 * (em - exp["e0"] - C * sm), sm, color=c, lw=2, label=f"test, printed ρ {rho:.2f}")
+            ax.plot(100 * e_sim, s_sim, color=c, lw=2, ls="--", label="model")
+        ax.set(title=title, xlabel="specimen strain (%), test corrected for machine compliance",
+               ylabel="stress (MPa)", xlim=(0, 20))
         ax.set_ylim(bottom=0); ax.grid(color="#e6e6e6"); ax.spines[["top", "right"]].set_visible(False)
         ax.legend(frameon=False, fontsize=8.5, ncol=1, loc="lower right")
     fig.text(0.01, 0.01, "Test: LPBF Ti-6Al-4V 10 mm cubes (doi:10.17632/hmvg6rhfxj.2). Model: periodic single "
              "cell at the printed density, " + (f"bulk curve {os.path.basename(a.bulk)}" if a.bulk else
-             f"bulk yield {a.bulk_yield:g} MPa") + ". Inelastic strain removes the machine compliance.",
+             f"bulk yield {a.bulk_yield:g} MPa") + f". Machine compliance {1000 * C:.3f} /GPa, fitted with the "
+             "model's moduli of the dense specimens.",
              fontsize=8.5, color="#6b6b6b")
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     fig.savefig(os.path.join(a.workdir, "validation.png"), dpi=130)
