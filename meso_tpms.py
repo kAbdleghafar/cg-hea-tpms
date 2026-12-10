@@ -205,7 +205,7 @@ def physical(E_s=None, rho_s=None, cell=None):
     return dict(E_s_GPa=E_s, rho_s_gcc=rho_s, cell_m=cell, wave_speed_m_s=c, tau_s=cell / c)
 
 
-def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None):
+def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001):
     os.makedirs(out, exist_ok=True)
     pos, types, (b1, b2) = s["pos"], s["types"], s["bonds"]
     if s["periodic"]:
@@ -215,7 +215,7 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None):
         lo, hi = pos.min(0) - pad, pos.max(0) + pad
     k1, k2 = s["k"]; g1, g2 = s["gamma"]; dt = s["dt"]
     nsteps = int(round(strain / (erate * dt)))
-    nout = max(10, int(round(0.001 / (erate * dt))))
+    nout = max(10, int(round(out_every / (erate * dt))))
     ndump = max(nout, 100 * int(round(dump_every / (erate * dt) / 100)))
     plastic = s["yield_strain"] > 0
     style = "bpm/spring/plastic" if plastic else "bpm/spring"
@@ -432,6 +432,8 @@ def main():
         b.add_argument("--strain", type=float, default=0.05)
         b.add_argument("--dump-every", type=float, default=0.01,
                        help="strain between tpms.dump frames (0.01; 0.0025 for a smooth animation)")
+        b.add_argument("--out-every", type=float, default=0.001,
+                       help="strain between stress_strain.txt rows (0.001; finer to resolve early yield)")
         b.add_argument("--nu", type=float, default=0.25,
                        help="Poisson ratio of the solid (!= 0.25 adds the volumetric bond term)")
         b.add_argument("--yield-strain", type=float, default=0.0, help="bond yield strain (0 = elastic)")
@@ -476,7 +478,7 @@ def main():
         except ValueError as e:
             print(f"SKIP {e}")
             continue
-        m = write(s, out, erate, a.strain, a.dump_every, units=units)
+        m = write(s, out, erate, a.strain, a.dump_every, units=units, out_every=a.out_every)
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))

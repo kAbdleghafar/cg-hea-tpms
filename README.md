@@ -342,6 +342,7 @@ difference from MD) and `meso_block_size.csv`.
 | `--cells 3` / `--offset 0.5 0.5 0.5` | Larger blocks, and a shift of the TPMS pattern relative to the faces. |
 | `--nu 0.37` | Poisson ratio other than 0.25. Pair springs always give C₁₂ = C₄₄ (Cauchy), hence ν = 0.25. The many-body volumetric term of `bpm/spring` (`volume/factor`, a_v = c·k·r₀) changes only the shear stiffness: G = 1 + c and K = 5/3 (units k₁/a), so ν = (3 − 2c)/(2(6 + c)). The stiffnesses are rescaled so E stays 1. A periodic solid gives ν 0.369 for 0.37. |
 | `--yield-stress`, `--hardening` | Bond plasticity with linear strain hardening (next paragraph). Both take GPa with `--E-s`. |
+| `--out-every 0.0001` | Strain between rows of `stress_strain.txt` (default 0.001). Finer output resolves early yield and small-strain moduli. |
 | `--E-s 65.75 --rho-s 6.23 --cell-size 1e-3` | Physical units: `analyze` prints E* in GPa and the rate in s⁻¹ (10⁻⁴ per τ is 325 s⁻¹ for 1 mm cells). |
 
 **Plasticity with strain hardening.** Every bonded pair has two springs in parallel:
