@@ -1,0 +1,7 @@
+surface,design_density,design_wall_mm,printed_wall_mm,printed_wall_sd_mm,printed_density,printed_density_sd
+gyroid,0.15,0.10551,0.1512,0.0132,0.2457,0.02226
+gyroid,0.3,0.21242,0.2343,0.02417,0.4262,0.0416
+gyroid,0.45,0.33103,0.3509,0.03218,0.5894,0.0689
+primitive,0.15,0.17081,0.2357,0.0245,0.2023,0.02802
+primitive,0.3,0.35593,0.3547,0.0371,0.3924,0.0362
+primitive,0.45,0.58153,0.5344,0.05546,0.5577,0.0658
