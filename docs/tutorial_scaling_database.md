@@ -7,6 +7,7 @@ and how to predict a new alloy's lattice curve without a new simulation. It uses
 |---|---|---|
 | `examples/meso_proof.sh` + `meso_proof_analyze.py` | 25 runs: 5 geometries × 5 materials, to 5 % strain | about 6 h |
 | `examples/meso_proof_hires.sh` + `meso_proof_hires_analyze.py` | 16 runs: finer resolution and 15 % strain | about 10 h |
+| `examples/meso_proof_hardening.sh` + `meso_proof_hardening_analyze.py` | 4 runs: hardening swapped between the alloys | about 2 h |
 | `examples/meso_predict.py` | A new alloy's lattice curve from one reference pair of runs | seconds |
 
 ## The idea in plain words
@@ -29,7 +30,8 @@ lattice stress (strain) = K (strain / yield strain)  ×  alloy stress (strain)
 
 **When it fails.** The rule breaks if the shape itself changes how it fails. In our tests, a
 primitive lattice of the strong alloy collapsed suddenly near 10 % strain, and the weak alloy's
-lattice did not. Up to the collapse the rule held. The Poisson ratio also shifts K a little
+lattice did not. A follow-up test traced this to the alloy's hardening relative to its yield.
+Up to the collapse the rule held. The Poisson ratio also shifts K a little
 (up to ~10 % from ν 0.30 to 0.42), so use a reference with the right ν.
 
 ## 0. Requirements
@@ -107,8 +109,38 @@ python3 examples/meso_proof_hires_analyze.py hires proof    # needs the proof ru
 - **Gyroid networks scale all the way.** K agrees within 5 % between the two alloys.
 - **The primitive network does not.** The strong alloy peaks at 9.6 % strain and loses half its
   stress by 15 %; the weak alloy keeps hardening.
-- **Likely reason:** the hardening relative to the yield. A follow-up test swaps the hardening
-  between the two alloys.
+- **Reason:** the hardening relative to the yield (next section).
+
+### Hardening test: what sets the collapse?
+
+```bash
+bash examples/meso_proof_hardening.sh hard           # 4 runs, about 2 h on 4 cores
+python3 examples/meso_proof_hardening_analyze.py hard hires
+```
+
+The strong alloy has H/σ_y 3.7 and the weak one 9.9, because both use the same hardening. The
+test swaps them: the weak alloy gets low hardening (H/σ_y 4.3) and the strong alloy high
+hardening (9.6).
+
+![hardening test](../examples/meso_results/proof_hardening.png)
+
+**How to read the figure:** light = weak alloy, dark = strong; dashed = hardening swapped.
+- **Middle panel:** the two curves with low H/σ_y (solid dark, dashed light) peak and drop. The
+  two with high H/σ_y keep rising.
+- **Right panel:** K is the same for all four (within about 6 %) until a cell collapses.
+
+| σ_y/E_s | H/σ_y | Collapse | Peak strain | Stress at 15 % / peak |
+|---|---|---|---|---|
+| 0.004 | 9.9 | no | – | 1.00 |
+| 0.010 | 9.6 | no | – | 1.00 |
+| 0.004 | 4.3 | yes | 12.6 % | 0.93 |
+| 0.010 | 3.7 | yes | 9.6 % | 0.50 |
+
+**Result:**
+- **H/σ_y decides whether the cell collapses;** the threshold is between 4.3 and 9.6.
+- **The yield decides when:** the stronger alloy collapses earlier and faster.
+- **Ti-Zr-Nb (670 MPa, 2.5 GPa hardening) has H/σ_y 3.7,** so its primitive networks may
+  collapse near 10 % strain.
 
 **Two cheap facts used above:**
 - **Solids don't depend on resolution:** periodic solids at res 10 and 14 agree within 0.1 %.
@@ -157,9 +189,10 @@ nothing (nan) beyond that and reports the covered range.
    run per ν level. Three levels cover Ti alloys (0.30, 0.37, 0.42); interpolate between them.
 2. **Per alloy:** a new alloy needs only its bulk stress–strain curve, from the literature or
    one test.
-3. **Collapse strain:** store it as a separate output. It depends on the alloy, probably
-   through hardening / yield, so the database needs that ratio as an input. The follow-up
-   hardening test separates the two effects.
+3. **Collapse:** store it as a separate output with two alloy inputs. Hardening / yield
+   decides whether a cell collapses (threshold between 4.3 and 9.6 for the primitive network),
+   and the yield sets the strain at which it does. Flag predictions for alloys below the
+   threshold beyond the stored collapse strain.
 4. **Absolute values:** resolution matters (`--res 20` for thin walls, as above), and single
    periodic cells ignore the edges of a finite implant. The 3 × 3 × 3 block in
    `tutorial_mesoscale_animation.md` shows the edge effect.
@@ -168,7 +201,8 @@ nothing (nan) beyond that and reports the covered range.
 
 - Single periodic cells. A block of several cells allows more ways to collapse and may collapse
   earlier.
-- One hardening slope in tests A and B, so yield and relative hardening changed together.
+- The hardening test covers the primitive network only, with two H/σ_y levels. The gyroid
+  networks did not collapse at H/σ_y 3.7, but lower ratios are untested.
 - No fracture: struts bend and yield but never crack. Ti-6Al-4V lattices often crack at
   5–15 % strain.
 - Not yet compared with experimental lattice tests.

@@ -8,9 +8,11 @@ simulation, from one reference pair of mesoscale runs (lattice + its solid) of a
 
 The scaling test (examples/meso_proof.sh, docs/tutorial_scaling_database.md) found K the same
 within about 5 % for solids whose yield differs 2.5x (same Poisson ratio), up to 15 % strain for
-gyroid networks. It does NOT hold past a collapse of the cell (primitive network rho 0.5 with the
-strong alloy collapses near 10 % strain), and K changes with the Poisson ratio by up to ~10 %:
-use a reference run with the new alloy's Poisson ratio.
+gyroid networks. It does NOT hold past a collapse of the cell. The hardening test
+(examples/meso_proof_hardening.sh) found that the primitive network rho 0.5 collapses when the
+alloy's hardening / yield is low (~4: peak at 9.6 % strain for sigma_y/E_s 0.010, 12.6 % for 0.004)
+and keeps hardening when it is ~10, whatever the yield. Ti-Zr-Nb has H/sigma_y 3.7. K changes with
+the Poisson ratio by up to ~10 %: use a reference run with the new alloy's Poisson ratio.
 
 The new alloy is a solid mesoscale run (a folder with stress_strain.txt) or a measured bulk curve
 (CSV or whitespace text: strain, stress in any stress unit; strain as a fraction, not %).

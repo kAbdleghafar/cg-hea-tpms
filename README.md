@@ -32,6 +32,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/meso_predict.py` | A new alloy's lattice stress-strain curve from one reference lattice + solid run and the alloy's bulk curve (no new simulation) |
 | `examples/meso_proof.sh`, `examples/meso_proof_analyze.py`, `docs/tutorial_scaling_database.md` | Scaling proof test: does a lattice's stress-strain curve scale with its solid's yield and Poisson ratio? |
 | `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
+| `examples/meso_proof_hardening.sh`, `examples/meso_proof_hardening_analyze.py` | Hardening test: does yield or hardening / yield set the primitive network's collapse? |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -417,13 +418,39 @@ Spread across each test, (max − min)/mean:
 - **The primitive network ρ 0.5 does not.** The stronger alloy peaks at 9.6 % strain and loses
   half its stress by 15 %, a collapse of the cell. The weaker alloy keeps hardening to 15 %.
   - The knockdown scaling holds only up to that collapse.
-  - The collapse strain depends on the alloy, probably on its hardening relative to its yield.
-    Both runs use H/E_s 0.038, so H/σ_y is 4.3 vs 9.9.
+  - Both runs use H/E_s 0.038, so H/σ_y is 3.7 vs 9.9. The hardening test below shows that this
+    ratio, not the yield, decides whether the cell collapses.
   - The σ_y/E_s 0.010 case is the Ti-Zr-Nb alloy of this repository.
+
+**Follow-up: hardening test.** Run with `bash examples/meso_proof_hardening.sh` (4 runs, about
+2 h on 4 cores), then `python3 examples/meso_proof_hardening_analyze.py WORKDIR HIRES_WORKDIR`.
+It swaps the hardening between the two alloys of the 15 % runs, so yield and H/σ_y change
+separately. Primitive network ρ 0.5, res 14, ν 0.37, to 15 %.
+
+![hardening test](examples/meso_results/proof_hardening.png)
+
+| σ_y/E_s | H/E_s (requested) | H/σ_y (measured) | Collapse | Peak strain | Stress at 15 % / peak |
+|---|---|---|---|---|---|
+| 0.004 | 0.038 | 9.9 | no | – | 1.00 |
+| 0.010 | 0.095 | 9.6 | no | – | 1.00 |
+| 0.004 | 0.015 | 4.3 | yes | 12.6 % | 0.93 |
+| 0.010 | 0.038 | 3.7 | yes | 9.6 % | 0.50 |
+
+H/σ_y is measured on each solid: hardening slope from 5 to 15 % strain over the 0.2 % yield.
+- **Hardening relative to yield decides whether the cell collapses.** Both cells with
+  H/σ_y ≈ 4 collapse; both with ≈ 10 keep hardening to 15 %. The threshold lies between 4.3 and
+  9.6; these runs don't pin it down further.
+- **The yield decides when.** At the same low ratio the stronger alloy peaks earlier (9.6 % vs
+  12.6 %) and loses stress faster.
+- **Before the collapse, K barely depends on hardening.** At strain / ε_y = 4 and 8 the four K
+  values agree within about 6 % and 4 %.
+- **Ti-Zr-Nb is on the collapsing side.** 670 MPa yield and 2.5 GPa hardening give H/σ_y 3.7.
+  Primitive networks of this alloy may collapse near 10 % strain; the gyroid networks did not.
 
 **Limits:**
 - Single periodic cells. A multi-cell block allows more collapse modes and may collapse earlier.
-- One hardening slope (H/E_s 0.038), so yield and relative hardening change together in test A.
+- One hardening slope (H/E_s 0.038) in test A, so yield and relative hardening change together
+  there. The hardening test separates them for the primitive network only.
 - No fracture.
 
 ### Scanned geometry (µCT) and printing defects (`meso_geometry.py`)
