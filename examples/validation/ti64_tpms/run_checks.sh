@@ -7,6 +7,11 @@
 #                    each), the like-for-like reference for the blocks
 #   F_<case>         the six lattices with bond breaking (--break-strain EB, from
 #                    examples/meso_fracture_calibrate.sh); BUILD_F=0 skips them
+#   F1_<case>        bond breaking with bulk hardening 1 GPa (G15 left out: its printed density is off)
+#   FB_G30, FB_P30   FINITE blocks of NB^3 cells (default 3) at res RES_B, free sides, bonded grips, rate
+#                    ERATE_B (default 2e-4 per tau, erate*H ~6e-4), hardening 1 GPa, bond breaking
+#   F1R_G30, F1R_P30 periodic single cells with the same settings and resolution: the blocks' reference
+#                    BUILD_H1F=0 skips the F1, FB and F1R runs (they need patched LAMMPS: --rebuild)
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
 #   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
@@ -34,8 +39,25 @@ if [ "${BUILD_F:-1}" = 1 ]; then
   b F_P30 primitive 0.3924 14 1 --hardening 3.0 --break-strain $EB
   b F_P45 primitive 0.5577 14 1 --hardening 3.0 --break-strain $EB
 fi
+if [ "${BUILD_H1F:-1}" = 1 ]; then
+  : "${EB:?set EB to the calibrated break strain}"
+  b F1_G30 gyroid 0.4262 14 1 --hardening 1.0 --break-strain $EB
+  b F1_G45 gyroid 0.5894 14 1 --hardening 1.0 --break-strain $EB
+  b F1_P15 primitive 0.2023 20 1 --hardening 1.0 --break-strain $EB
+  b F1_P30 primitive 0.3924 14 1 --hardening 1.0 --break-strain $EB
+  b F1_P45 primitive 0.5577 14 1 --hardening 1.0 --break-strain $EB
+  b F1R_G30 gyroid 0.4262 $RB 1 --hardening 1.0 --break-strain $EB
+  b F1R_P30 primitive 0.3924 $RB 1 --hardening 1.0 --break-strain $EB
+  fb(){ name=$1 surf=$2 rho=$3
+    [ -f "$W/runs/$name/in.compress" ] && return
+    python3 meso_tpms.py build --surface $surf --phase sheet --density $rho --cells ${NB:-3} --res $RB \
+      --erate ${ERATE_B:-2e-4} $MAT --strain 0.15 --out-every 0.0005 --dump-every 0.01 --hardening 1.0 \
+      --break-strain $EB $EXTRA --out "$W/runs/$name" | tail -1; }
+  fb FB_G30 gyroid 0.4262
+  fb FB_P30 primitive 0.3924
+fi
 [ "$MODE" = build ] && exit 0
 cd "$W/runs"                                            # serial lmp per run, largest first
-for d in H1_* B2_* R_* F_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
+for d in H1_* B2_* R_* F_* F1_* F1R_* FB_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
  | sort -rn | awk '{print $2}' \
  | xargs -r -P "$JOBS" -I{} bash "$R/run_one.sh" {}
