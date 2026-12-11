@@ -277,7 +277,9 @@ slower rate, including laboratory tests.
 
 **Animation.** `examples/meso_animate.py RUN_DIR --gif` renders a run as MP4/GIF: particles
 coloured by local von Mises shear strain, with the stress–strain curve alongside. Build with
-`--dump-every 0.0025` for a frame every 0.25 % strain. Step-by-step:
+`--dump-every 0.0025` for a frame every 0.25 % strain. For fracture runs (`--break-strain`),
+`--cracks` tints particles violet by the share of bonds they lost and shows the broken share;
+`--stress-scale` gives MPa per E_s for runs without units in meso.json. Step-by-step:
 [docs/tutorial_mesoscale_animation.md](docs/tutorial_mesoscale_animation.md).
 
 **Scans, defects and prediction:**

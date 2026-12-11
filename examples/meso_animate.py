@@ -17,6 +17,11 @@ For surface particles whose neighbours are nearly planar, a small regularisation
 
     python3 examples/meso_animate.py RUN_DIR                       # RUN_DIR/anim.mp4
     python3 examples/meso_animate.py RUN_DIR --out gyroid --gif    # gyroid.mp4 + gyroid.gif
+    python3 examples/meso_animate.py RUN_DIR --cracks              # mark particles that lost bonds
+
+With --cracks (fracture runs, dump column c_nb): particles that have lost bonds since the
+first frame are tinted towards a crack colour (violet) by the share of bonds they lost, fully
+at a third of them, and the read-out adds the share of bonds broken.
 
 Frames go to OUT_frames/f0000.png ... and are encoded with ffmpeg (mp4, optional gif).
 Needs numpy, scipy, matplotlib; ffmpeg for the video (frames are written without it).
@@ -33,6 +38,7 @@ import numpy as np
 BG, FG, DIM, GRID, ACCENT = "#06222e", "#dff1f7", "#9cb6c0", "#12313d", "#ff5c98"
 CMAP = ["#6f97a8", "#bfe0ea", "#ffd166", "#f77f00", "#d62828"]   # low strain steel -> plastic red
 GRIP = (0.55, 0.62, 0.66)
+CRACK = (0.72, 0.38, 1.00)                                        # particles that lost bonds
 
 
 def read_frames(path):
@@ -148,6 +154,11 @@ def main(argv=None):
     p.add_argument("--size", nargs=2, type=float, help="figure size, inches at 100 dpi (default from --layout)")
     p.add_argument("--no-values", action="store_true",
                    help="hide stress values (axis numbers and read-out): show the curve's shape only")
+    p.add_argument("--stress-scale", type=float,
+                   help="MPa per unit E_s, for runs without units in meso.json (e.g. the factor that "
+                        "examples/validation/ti64_tpms/compare.py rescales the runs by)")
+    p.add_argument("--cracks", action="store_true",
+                   help="colour particles that lost bonds since the first frame (needs c_nb in the dump)")
     p.add_argument("--gif", action="store_true", help="also write OUT.gif (800 px wide)")
     p.add_argument("--frames-only", action="store_true", help="write the PNG frames, no video")
     a = p.parse_args(argv)
@@ -169,6 +180,8 @@ def main(argv=None):
 
     units = meta.get("units")
     scale, sunit = (units["E_s_GPa"] * 1000, "MPa") if units else (1.0, "E_s")
+    if a.stress_scale:
+        scale, sunit = a.stress_scale, "MPa"
     ss = np.loadtxt(os.path.join(a.run, "stress_strain.txt"), comments="#", ndmin=2)
     steps_ss, eps_ss, sig_ss = ss[:, 0], ss[:, 1], ss[:, 2] * scale
     spacing = meta["a"]
@@ -191,6 +204,13 @@ def main(argv=None):
         box_lat, box_cb, box_ss = [0.0, 0.02, 0.6, 0.86], [0.08, 0.07, 0.4, 0.018], [0.66, 0.2, 0.31, 0.55]
         txt_title, txt_sub = (0.03, 0.93, 17), (0.03, 0.895, 11)
         txt_e, txt_s, fs_read, fs_ax = (0.66, 0.8), (0.66, 0.76), 16, 12
+    if a.cracks:                                        # third read-out line: move the two above it up
+        dy = txt_e[1] - txt_s[1]
+        if dy:
+            txt_b, txt_s, txt_e = txt_s, txt_e, (txt_e[0], txt_e[1] + dy)
+        else:                                           # portrait: strain and stress side by side
+            txt_b = (txt_e[0], txt_e[1] - 0.03)
+            box_ss = [box_ss[0], box_ss[1], box_ss[2], box_ss[3] - 0.03]
     X0 = pairs = None
     k = 0
     for n, (step, box, d) in enumerate(read_frames(os.path.join(a.run, "tpms.dump"))):
@@ -209,11 +229,20 @@ def main(argv=None):
             P0 = (X0 - c0) @ R.T
             lim = np.abs(P0[:, :2]).max(0) * 1.12
             dmin, dptp = P0[:, 2].min(), np.ptp(P0[:, 2])
+            if a.cracks:
+                if "c_nb" not in d:
+                    sys.exit("--cracks needs the c_nb column in tpms.dump")
+                nb0 = d["c_nb"][order_id].copy()
         eta = local_shear_strain(X0, x, pairs, spacing, *((L0, L) if periodic else ()))
 
         P = (x - c0) @ R.T
         order = np.argsort(P[:, 2])                                # painter's order: far first
         col = cmap(norm(eta))[:, :3]
+        if a.cracks:
+            nb = d["c_nb"][order_id]
+            w = np.clip(3 * (1 - nb / np.maximum(nb0, 1)), 0, 1)[:, None]
+            col = (1 - w) * col + w * np.array(CRACK)
+            lost = 1 - nb.sum() / nb0.sum()
         col[typ != 1] = GRIP
         col *= (0.45 + 0.55 * np.clip((P[:, 2] - dmin) / dptp, 0, 1) ** 1.5)[:, None]
         e_now = float(np.interp(step, steps_ss, eps_ss))
@@ -239,6 +268,12 @@ def main(argv=None):
         cb.set_label("local von Mises shear strain", color=FG, fontsize=fs_ax - 1)
         cb.ax.tick_params(colors=FG, labelsize=fs_ax - 2)
         cb.outline.set_edgecolor("#46606b")
+        if a.cracks:
+            cb0 = cax.get_position()
+            fig.patches.append(plt.Rectangle((cb0.x1 + 0.02, cb0.y0), 0.012 * H / W, cb0.height,
+                                             transform=fig.transFigure, color=CRACK))
+            fig.text(cb0.x1 + 0.02 + 0.018 * H / W, cb0.y0 + cb0.height / 2, "lost ≥ ⅓ of bonds", color=FG,
+                     fontsize=fs_ax - 1, va="center")
 
         bx = fig.add_axes(box_ss)
         bx.set_facecolor(BG)
@@ -256,10 +291,13 @@ def main(argv=None):
         for sp in bx.spines.values():
             sp.set_color("#46606b")
         bx.grid(color=GRID, lw=0.6)
-        fmt = f"{s_now:5.0f} MPa" if units else f"{s_now:.4f} E_s"
+        fmt = f"{s_now:5.0f} MPa" if sunit == "MPa" else f"{s_now:.4f} E_s"
         fig.text(*txt_e, f"strain  {100 * e_now:5.2f} %", color="white", fontsize=fs_read, family="monospace")
         if not a.no_values:
             fig.text(*txt_s, f"stress  {fmt}", color="white", fontsize=fs_read, family="monospace")
+        if a.cracks:
+            fig.text(*txt_b, f"broken  {100 * lost:5.2f} % of bonds", color="white",
+                     fontsize=fs_read, family="monospace")
         fig.savefig(os.path.join(fdir, f"f{k:04d}.png"), facecolor=BG)
         plt.close(fig)
         print(f"frame {k:3d}  step {step:7d}  strain {100 * e_now:5.2f} %  stress {s_now:8.4g} {sunit}  "
