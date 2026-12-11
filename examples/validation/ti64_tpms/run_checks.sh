@@ -9,7 +9,8 @@
 #                    examples/meso_fracture_calibrate.sh); BUILD_F=0 skips them
 #   F1_<case>        bond breaking with bulk hardening 1 GPa (G15 left out: its printed density is off)
 #   FB_G30, FB_P30   FINITE blocks of NB^3 cells (default 3) at res RES_B, free sides, bonded grips, rate
-#                    ERATE_B (default 2e-4 per tau, erate*H ~6e-4), hardening 1 GPa, bond breaking
+#                    ERATE_B (default 2e-4 per tau, erate*H ~6e-4), hardening 1 GPa, bond breaking; a frame every
+#                    DUMP_B strain (0.002) for animations (examples/meso_animate.py --cracks)
 #   F1R_G30, F1R_P30 periodic single cells with the same settings and resolution: the blocks' reference
 #                    BUILD_H1F=0 skips the F1, FB and F1R runs (they need patched LAMMPS: --rebuild)
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
@@ -51,7 +52,7 @@ if [ "${BUILD_H1F:-1}" = 1 ]; then
   fb(){ name=$1 surf=$2 rho=$3
     [ -f "$W/runs/$name/in.compress" ] && return
     python3 meso_tpms.py build --surface $surf --phase sheet --density $rho --cells ${NB:-3} --res $RB \
-      --erate ${ERATE_B:-2e-4} $MAT --strain 0.15 --out-every 0.0005 --dump-every 0.01 --hardening 1.0 \
+      --erate ${ERATE_B:-2e-4} $MAT --strain 0.15 --out-every 0.0005 --dump-every ${DUMP_B:-0.002} --hardening 1.0 \
       --break-strain $EB $EXTRA --out "$W/runs/$name" | tail -1; }
   fb FB_G30 gyroid 0.4262
   fb FB_P30 primitive 0.3924
