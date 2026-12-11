@@ -261,6 +261,8 @@ def main():
         ax3[1].set_title("(i) G30: finite 3×3×3 block and periodic cell (res 10)")
         for x in ax3:
             style(x)
+        ax3[0].set_ylim(0, 620)
+        ax3[0].legend(frameon=False, fontsize=8, loc="upper right", ncol=2)
         fig3.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa. Tension only: "
                   "--break-tension-only (bond keyword break/compression no, patched LAMMPS).",
                   fontsize=8.5, color="#6b6b6b")

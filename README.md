@@ -581,6 +581,7 @@ with `checks.py` and `hardening_sensitivity.py`.
      and the primitives late (P15 6.0 % vs 4.2 %, P30 6.1 % vs 5.3 %, P45 7.8 % vs 5.6 %).
    - Collapse (first fall below 90 % of the peak): P30 8.5 % vs 9.1 %. The gyroids collapse too
      early (G30 6.3 % vs 8.9 %, G45 5.4 % vs 12.4 %) and P15 too late (9.5 % vs 5.9 %).
+     Item 6 removes most of the G30 gap.
 5. **A finite 3×3×3 block with free sides fails the way printed lattices do.**
    - Setup: bonded grips, no periodic boundaries, resolution 10, compared with a periodic cell
      at the same resolution and settings (`FB_*` vs `F1R_*` in `run_checks.sh`).
@@ -610,11 +611,40 @@ with `checks.py` and `hardening_sensitivity.py`.
 
    Violet: particles that lost bonds (`examples/meso_animate.py --cracks`). MP4 versions are in
    `figures/`.
-6. **Bonds also break in compression.** LAMMPS `bpm/spring` and `bpm/spring/plastic` break a
-   bond when |strain| > ε_c, so a bond shortened by 12.5 % breaks like one stretched by 12.5 %.
-   The tension calibration cannot see this. In compression, though, it removes bonds on the
-   inner side of every plastic hinge, where real metal would not crack. This is a likely cause
-   of the early gyroid collapse; a tension-only criterion would need a further patch.
+6. **Bonds also broke in compression; `--break-tension-only` stops that.**
+   - Upstream LAMMPS `bpm/spring` and `bpm/spring/plastic` break a bond when |strain| > ε_c, so a
+     bond shortened by 12.5 % breaks like one stretched by 12.5 %. In compression this removes
+     bonds on the inner side of every plastic hinge, where real metal would not crack.
+   - The patch adds the bond keyword `break/compression no` (`--break-tension-only`): only
+     stretched bonds break. The tension calibration is unchanged (the bar falls to half its peak
+     at 9.9 % strain, vs 10.1 % before), so ε_c 0.125 still holds.
+   - Gyroids rerun with it, hardening 1 GPa (`T1_*`, `T1R_G30`, `TB_G30` in `run_checks.sh`):
+
+     | | Peak (MPa) | At peak | Below 90 % | Below 70 % | Bonds left at 15 % |
+     |---|---|---|---|---|---|
+     | G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | |
+     | G30 cell, both ways | 265 | 4.1 % | 6.3 % | 10.1 % | 78.6 % |
+     | G30 cell, tension only | 273 | 5.5 % | 8.5 % | 10.7 % | 92.3 % |
+     | G30 cell res 10, tension only | 254 | 6.0 % | 8.4 % | 10.4 % | 92.4 % |
+     | G30 finite block, both ways | 229 | 3.2 % | 4.3 % | 6.5 % | 87.5 % |
+     | G30 finite block, tension only | 237 | 4.0 % | 5.2 % | 6.2 % | 94.3 % |
+     | G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | |
+     | G45 cell, both ways | 431 | 3.5 % | 5.4 % | 12.1 % | 75.5 % |
+     | G45 cell, tension only | 444 | 4.9 % | 6.4 % | 8.4 % | 92.2 % |
+
+   - G30: the periodic cell now peaks and collapses at the test's strains. Compression breaking
+     was the cause of its early collapse.
+   - G45: the peak moves later (3.5 % → 4.9 %), but the cell still collapses about 6 % strain
+     before the test, with only 1.6 % of bonds broken by 7 %. Damage gathers in a band near the
+     top of the cell and along a diagonal. One explanation, not yet tested: a single periodic
+     cell repeats that band in every cell at once, while in the 10 mm cube a band must line up
+     through about 5 cells. A 2×2×2 periodic block with fracture would test this.
+   - Finite G30 block: the peak rises by 8 MPa, but it still collapses early. Its early collapse
+     comes from the free sides, not from compression breaking.
+   - Figure: `figures/checks_tension_only.png`; video of the finite block:
+     `figures/fracture_TB_G30.mp4`.
+
+   ![Tension-only breaking](examples/validation/ti64_tpms/figures/checks_tension_only.png)
 
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
@@ -623,7 +653,8 @@ with `checks.py` and `hardening_sensitivity.py`.
 - Peak stress: within about 10 % with the bulk hardening near 1 GPa and `--break-strain`
   calibrated to the alloy's elongation.
 - Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
-  layer collapse) but collapses early; the periodic cell is closer for the primitive.
+  layer collapse) but collapses early. The periodic cell matches the G30 and P30 collapse
+  (G30 with `--break-tension-only`); the denser G45 cell still collapses early.
 - Thin LPBF walls need their real, load-bearing thickness (`--thickness-offset`, a µCT scan),
   not the weighed density.
 
@@ -851,6 +882,8 @@ For a periodic TPMS cell this is the apparent stress of the cellular material.
   * Without the patch, no densification: new contacts are not detected (`--rebuild` needs it).
   * `--break-strain` is calibrated in tension only (`examples/meso_fracture_calibrate.sh`: ε_c 0.125
     gives the ~10 % elongation of LPBF Ti-6Al-4V at res 6).
+  * Upstream LAMMPS also breaks compressed bonds; use `--break-tension-only` (needs the patch)
+    for compression runs with fracture.
   * Scans and defects aren't yet validated against compression tests of printed parts.
 
 ## Tests
