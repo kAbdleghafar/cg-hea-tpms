@@ -851,6 +851,23 @@ class TestMesoPredict(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M.write(b, os.path.join(d, "b"), 1e-4, 0.1, tension=True)
 
+    def test_break_tension_only(self):
+        import meso_tpms as M
+        style = lambda s, d: next(l for l in open(os.path.join(d, "in.compress")) if l.startswith("bond_style"))
+        with tempfile.TemporaryDirectory() as d:
+            kw = dict(periodic=True, yield_strain=0.01, hardening=0.03)
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, break_strain=0.125, break_tension_only=True, **kw)
+            M.write(s, os.path.join(d, "t"), 1e-3, 0.04)
+            line = style(s, os.path.join(d, "t"))
+            self.assertEqual(line.count("break/compression no"), 2)          # both hybrid substyles
+            self.assertTrue(json.load(open(os.path.join(d, "t", "meso.json")))["break_tension_only"])
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, break_strain=0.125, **kw)
+            M.write(s, os.path.join(d, "b"), 1e-3, 0.04)
+            self.assertNotIn("break/compression", style(s, os.path.join(d, "b")))   # default: upstream behaviour
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, break_tension_only=True, **kw)  # no breaking
+            M.write(s, os.path.join(d, "n"), 1e-3, 0.04)
+            self.assertNotIn("break/compression", style(s, os.path.join(d, "n")))
+
     def test_rebuild_checkpoint_resume(self):
         import meso_tpms as M
         with tempfile.TemporaryDirectory() as d:

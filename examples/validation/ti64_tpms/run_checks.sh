@@ -13,6 +13,8 @@
 #                    DUMP_B strain (0.002) for animations (examples/meso_animate.py --cracks)
 #   F1R_G30, F1R_P30 periodic single cells with the same settings and resolution: the blocks' reference
 #                    BUILD_H1F=0 skips the F1, FB and F1R runs (they need patched LAMMPS: --rebuild)
+#   T1_G30, T1_G45, T1R_G30, TB_G30  as F1_G30, F1_G45, F1R_G30 and FB_G30, but only stretched bonds break
+#                    (--break-tension-only; LAMMPS otherwise breaks compressed bonds too). BUILD_T=0 skips them
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
 #   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
@@ -49,16 +51,22 @@ if [ "${BUILD_H1F:-1}" = 1 ]; then
   b F1_P45 primitive 0.5577 14 1 --hardening 1.0 --break-strain $EB
   b F1R_G30 gyroid 0.4262 $RB 1 --hardening 1.0 --break-strain $EB
   b F1R_P30 primitive 0.3924 $RB 1 --hardening 1.0 --break-strain $EB
-  fb(){ name=$1 surf=$2 rho=$3
+  fb(){ name=$1 surf=$2 rho=$3; shift 3
     [ -f "$W/runs/$name/in.compress" ] && return
     python3 meso_tpms.py build --surface $surf --phase sheet --density $rho --cells ${NB:-3} --res $RB \
       --erate ${ERATE_B:-2e-4} $MAT --strain 0.15 --out-every 0.0005 --dump-every ${DUMP_B:-0.002} --hardening 1.0 \
-      --break-strain $EB $EXTRA --out "$W/runs/$name" | tail -1; }
+      --break-strain $EB "$@" $EXTRA --out "$W/runs/$name" | tail -1; }
   fb FB_G30 gyroid 0.4262
   fb FB_P30 primitive 0.3924
+  if [ "${BUILD_T:-1}" = 1 ]; then
+    b T1_G30 gyroid 0.4262 14 1 --hardening 1.0 --break-strain $EB --break-tension-only
+    b T1_G45 gyroid 0.5894 14 1 --hardening 1.0 --break-strain $EB --break-tension-only
+    b T1R_G30 gyroid 0.4262 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only
+    fb TB_G30 gyroid 0.4262 --break-tension-only
+  fi
 fi
 [ "$MODE" = build ] && exit 0
 cd "$W/runs"                                            # serial lmp per run, largest first
-for d in H1_* B2_* R_* F_* F1_* F1R_* FB_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
+for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
  | sort -rn | awk '{print $2}' \
  | xargs -r -P "$JOBS" -I{} bash "$R/run_one.sh" {}

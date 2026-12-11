@@ -32,7 +32,8 @@ Model
     --rebuild, --checkpoint  usual neighbour-list rebuilds (contacts, MPI; patched LAMMPS), and
                  restart files every given strain with in.resume: `meso_tpms.py resume DIR`
                  continues an interrupted run (serial lmp).
-    --break-strain  brittle bond failure.
+    --break-strain  brittle bond failure; --break-tension-only lets only stretched bonds break
+                 (LAMMPS breaks |strain| > ecrit, compressed bonds too; needs the patch below).
     --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
                  --thickness-offset, --roughness, --porosity and --powder, printing defects on any
                  geometry (meso_geometry.py). `voxelize` writes a designed TPMS as an image.
@@ -123,7 +124,8 @@ def nu_coefficients(nu):
 
 def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=20, grip=0.6,
           break_strain=0.0, zeta=0.3, periodic=False, offset=(0.0, 0.0, 0.0), nu=0.25,
-          yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5, voxels=None, defects=None):
+          yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5, voxels=None, defects=None,
+          break_tension_only=False):
     """Particles, bonds and grips of one specimen. Returns a dict (see write()).
     voxels: dict(img=[x, y, z] array, voxel_size=cell units, threshold=None|value, path=str) takes
     the solid from an image (a µCT scan) instead of the TPMS equation; `cells` is then ignored and
@@ -224,6 +226,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
                 av=av, nu=nu, yield_strain=yield_strain, hardening=hardening, overlay=overlay,
                 yield_scatter=yield_scatter, yield_subtypes=yield_subtypes if yield_scatter > 0 else 1,
                 ecrit=break_strain if break_strain > 0 else 1e6, dt=0.1 / w, cells=cells.tolist(),
+                break_tension_only=bool(break_tension_only and break_strain > 0),
                 periodic=periodic, offset=list(map(float, offset)),
                 surface=surface, phase=ph, level=level, density_target=density,
                 density=len(pos) * m / np.prod(cells), removed=int((~big).sum()), res=res,
@@ -262,6 +265,8 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     plastic = s["yield_strain"] > 0
     style = "bpm/spring/plastic" if plastic else "bpm/spring"
     kw = " break no smooth no" if s["ecrit"] > 1e5 else ""
+    if s.get("break_tension_only"):             # patched LAMMPS: compressed bonds neither break nor soften
+        kw += " break/compression no"
     ec = min(s["ecrit"], 1.0)
     ov = s.get("overlay")
     # bond types: (pairs, style, coefficients, comment)
@@ -632,6 +637,10 @@ def main():
                        help="bond yield strains spread uniformly over mean x (1 +- this), avoids "
                             "simultaneous yielding of identical bonds (0 = all equal)")
         b.add_argument("--break-strain", type=float, default=0.0, help="bond failure strain (0 = elastic)")
+        b.add_argument("--break-tension-only", action="store_true",
+                       help="with --break-strain: only bonds stretched past it break, and smoothing applies "
+                            "to stretched bonds only (LAMMPS breaks compressed bonds too); needs LAMMPS patched "
+                            "with patches/lammps-bpm-hybrid-history.patch (bond keyword break/compression no)")
         if name == "build":
             b.add_argument("--checkpoint", type=float, default=0.0,
                            help="write a restart file every this much strain (e.g. 0.01) and in.resume (needs "
@@ -742,6 +751,7 @@ def main():
             a.out, "solid" if surf == "solid" else f"{surf}_{ph}_rho{int(round(100 * dens)):03d}")
         try:
             s = build(surf, ph, dens, cells, a.res, break_strain=a.break_strain, zeta=a.zeta,
+                      break_tension_only=a.break_tension_only,
                       periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys, hardening=H,
                       yield_scatter=a.yield_scatter, voxels=voxels, defects=defects)
         except ValueError as e:
