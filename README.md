@@ -510,6 +510,67 @@ python3 meso_tpms.py build --surface gyroid --density 0.3 --cells 2 --res 30 \
 - These options make the geometry. They haven't yet been validated against compression tests of
   printed parts.
 
+### Validation: LPBF Ti-6Al-4V sheet TPMS in compression (`examples/validation/ti64_tpms/`)
+
+**Test data.** Sheet gyroid and sheet Schwarz primitive, 10 mm cubes at design densities 15, 30
+and 45 % (open data, doi:10.17632/hmvg6rhfxj.2, CC BY 4.0). **Model.** Periodic single cells at
+the *printed* densities, with nominal bulk LPBF Ti-6Al-4V: E 110 GPa, yield 1.0 GPa, hardening
+3 GPa, ν 0.34. The test strain is the crosshead's, so it is corrected for one machine compliance
+(0.104 /GPa ≈ 10 µm/kN). That value is fitted from the four specimens with printed density
+≥ 0.35, using the model's moduli. Scripts: `run_sims.sh` with `compare.py`, then `run_checks.sh`
+with `checks.py` and `hardening_sensitivity.py`.
+
+![Model vs test](examples/validation/ti64_tpms/figures/validation.png)
+
+**Up to the peak (no fracture):**
+- Initial slope, after the compliance correction:
+  - The model fits the dense specimens: G30 implied 18.1 GPa vs model 18.5 GPa.
+  - The thin ones (15 %) are softer than the model: G15 3.6 vs 8.2 GPa, P15 3.0 vs 3.8 GPa.
+- 0.2 % offset yield:
+  - The model is 10–25 % low for the ρ 0.39–0.59 lattices. Model/test ratio: G30 0.90, G45 0.87,
+    P30 0.78, P45 0.85.
+  - The model is 25 % low for P15 (0.75).
+- G15 is about 2× too strong in the model. Its printed density is inflated by attached powder
+  (surface roughness Sa 283 µm against a printed wall of 151 µm). The real load-bearing wall is
+  thinner than the density suggests.
+- After yield, the model with 3 GPa hardening keeps rising while the tests level off at a
+  plateau, then collapse.
+
+**Why the tests collapse and the cells do not: three checks.**
+
+![Checks](examples/validation/ti64_tpms/figures/checks.png)
+
+1. **Bulk hardening sets the trend, not the collapse.**
+   - With 0–0.5 GPa instead of 3 GPa the model levels off like the tests. The level at 4–6 %
+     strain stays 5–14 % above them for G30, G45 and P45.
+   - The knockdown carries a run to another hardening without new runs: a direct 1 GPa run of
+     G30 matches K × the 1 GPa bulk curve within 3 % to 10 % strain.
+2. **A larger periodic block changes nothing.** A 2×2×2 periodic block matches the single cell
+   at the same resolution within 1 % to 15 % strain, for both G30 and P30, with no peak. A
+   periodic block can still only form patterns that repeat every two cells. The free sides and
+   platens of a finite cube are not modelled.
+3. **Fracture of the walls gives the peak and, for the gyroids, the collapse.**
+   - Bonds break at ε_c 0.125, calibrated to the ~10 % elongation of LPBF Ti-6Al-4V in tension
+     (`examples/meso_fracture_calibrate.sh`).
+   - Every lattice now peaks. G30 and P45 peak at about the tests' strain (G30 5.0 % vs 5.3 %);
+     G45 peaks earlier (4.0 % vs 7.3 %) and P30 later (7.2 % vs 5.3 %).
+   - The peaks are 9–30 % above the tests, which is about what the 3 GPa hardening adds.
+   - G45 drops sharply at about 13 % strain (test: 13.5–14 %), and G30 drops in steps from 12 %
+     (test: 11.7 %).
+   - The primitives fail later than their tests. P45 drops at about 14.8 % vs 6.7 % in the test;
+     P30 only softens gradually.
+   - Fracture is sensitive to round-off, so the strain at each drop scatters by a few tenths of a
+     percent between otherwise identical runs.
+
+**What this means for predictions:**
+- Elastic response: predictive for walls that are well printed.
+- Yield: about 10–25 % conservative.
+- Plateau: needs the real bulk hardening of the printed material.
+- Collapse strain: indicative only, and only with `--break-strain` calibrated to the alloy's
+  elongation.
+- Thin LPBF walls need their real, load-bearing thickness (`--thickness-offset`, a µCT scan),
+  not the weighed density.
+
 ### Options: periodic lattice, Poisson ratio, plasticity with hardening, physical units
 
 | Option | What it does |

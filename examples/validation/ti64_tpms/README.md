@@ -26,6 +26,7 @@ python3 examples/validation/ti64_tpms/prepare.py Data.xlsx Data_.xlsx
 | `hardening_sensitivity.py` | Re-applies flatter bulk curves to the same runs through the knockdown. |
 | `run_checks.sh`, `checks.py` | Follow-up runs (bulk hardening 1 GPa, 2×2×2 blocks, bond breaking) and their analysis: `checks.png`, `checks.csv`. |
 | `run_one.sh` | Runs or resumes one run directory (used by both run scripts). |
+| `figures/` | Results of these scripts (plots and tables), discussed in the main README under *Validation*. |
 
 ## What `prepare.py` corrects in set A
 
