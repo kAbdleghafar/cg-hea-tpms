@@ -1,0 +1,109 @@
+LAMMPS patch: BPM bond history under bond_style hybrid (against stable_30Sep2026_update1; the bug is also
+in stable_22Jul2025). Apply in the LAMMPS source root with:  patch -p1 < lammps-bpm-hybrid-history.patch
+
+Bug: on the first bond compute, BondBPM::pre_compute() rebuilds the history array with
+FixBondHistory::post_neighbor() while bond_style hybrid has swapped neighbor->bondlist to the substyle's
+sub-list, so bondstore is indexed by sub-list position (and nbondlist_orig/bondtype_orig describe the
+sub-list). pre_exchange() and compress/uncompress_history() index bondstore by full-list position, so at
+the first neighbour-list rebuild the stored rest lengths / plastic strains are written back to the wrong
+bonds. With hybrid bpm/spring/plastic + bpm/spring the stress halves at the first rebuild; restarts and
+MPI runs (which rebuild) are wrong in the same way.
+
+Fix: FixBondHistory::post_neighbor_sublist() fills bondstore_comp in sub-list order and scatters it to
+bondstore in full-list order (bondtype_orig from the last full post_neighbor); BondBPM::pre_compute()
+calls it under hybrid. Checked: 864-particle plastic solid, 18 rebuilds and 2 MPI ranks reproduce the
+no-rebuild stress-strain curve to round-off (unpatched: 1.28 -> 0.58 GPa at the first rebuild).
+
+--- a/src/fix_bond_history.h
++++ b/src/fix_bond_history.h
+@@ -58,6 +58,7 @@
+   // methods for bond style hybrid
+   void compress_history();
+   void uncompress_history();
++  void post_neighbor_sublist();
+ 
+   // if data is temporarily stored while the bond_atom array
+   // is being reordered, use map of vectors with pairs for keys
+--- a/src/fix_bond_history.cpp
++++ b/src/fix_bond_history.cpp
+@@ -455,3 +455,63 @@
+ {
+   cached_histories.clear();
+ }
++
++/* ----------------------------------------------------------------------
++   refresh bondstore from the atom arrays while bond_style hybrid has
++   swapped neighbor->bondlist to this substyle's sub-list (first compute,
++   BondBPM::pre_compute). post_neighbor() would index bondstore by
++   sub-list position and overwrite nbondlist_orig/bondtype_orig, but
++   pre_exchange() and compress/uncompress_history() index it by
++   full-list position, scrambling the history at the next reneighbor.
++   Fill bondstore_comp in sub-list order and scatter it to bondstore in
++   full-list order (bondtype_orig from the last full post_neighbor).
++------------------------------------------------------------------------- */
++
++void FixBondHistory::post_neighbor_sublist()
++{
++  int i1, i2, n, m, idata;
++  int **bondlist = neighbor->bondlist;
++  int nbondlist = neighbor->nbondlist;
++  double **stored = atom->darray[index];
++
++  int nlocal = atom->nlocal;
++  tagint **bond_atom = atom->bond_atom;
++  int **bond_type = atom->bond_type;
++  int *num_bond = atom->num_bond;
++  tagint *tag = atom->tag;
++
++  if (nbondlist > maxbond) error->one(FLERR, "Bond sub-list exceeds bond history storage");
++
++  for (n = 0; n < nbondlist; n++) {
++    for (idata = 0; idata < ndata; idata++) bondstore_comp[n][idata] = 0.0;
++    i1 = bondlist[n][0];
++    i2 = bondlist[n][1];
++    if (bondlist[n][2] <= 0 || !setflag[bondlist[n][2]]) continue;
++
++    if (i1 < nlocal) {
++      for (m = 0; m < num_bond[i1]; m++)
++        if (bond_atom[i1][m] == tag[i2] && setflag[bond_type[i1][m]])
++          for (idata = 0; idata < ndata; idata++)
++            bondstore_comp[n][idata] = stored[i1][m * ndata + idata];
++    }
++
++    if (i2 < nlocal) {
++      for (m = 0; m < num_bond[i2]; m++)
++        if (bond_atom[i2][m] == tag[i1] && setflag[bond_type[i2][m]])
++          for (idata = 0; idata < ndata; idata++)
++            bondstore_comp[n][idata] = stored[i2][m * ndata + idata];
++    }
++  }
++
++  int ncomp = 0;
++  for (n = 0; n < nbondlist_orig; n++) {
++    int type = bondtype_orig[n];
++    if (type <= 0 || !setflag[type]) continue;
++    if (ncomp >= nbondlist) error->one(FLERR, "Bond history sub-list mismatch");
++    for (idata = 0; idata < ndata; idata++) bondstore[n][idata] = bondstore_comp[ncomp][idata];
++    ncomp++;
++  }
++  if (ncomp != nbondlist) error->one(FLERR, "Bond history sub-list mismatch");
++
++  updated_bond_flag = 1;
++}
+--- a/src/BPM/bond_bpm.cpp
++++ b/src/BPM/bond_bpm.cpp
+@@ -541,8 +541,12 @@
+     // Calculate substyle-specific bond history data  and save to atom arrays
+     store_data();
+ 
+-    // Rebuild bondstore array
+-    fix_bond_history->post_neighbor();
++    // Rebuild bondstore array (in full-list order: under bond_style hybrid,
++    //   neighbor->bondlist is currently this substyle's sub-list)
++    if (hybrid_flag)
++      fix_bond_history->post_neighbor_sublist();
++    else
++      fix_bond_history->post_neighbor();
+   }
+ 
+   if (hybrid_flag) fix_bond_history->compress_history();

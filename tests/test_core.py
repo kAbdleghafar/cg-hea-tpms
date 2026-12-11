@@ -851,6 +851,35 @@ class TestMesoPredict(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M.write(b, os.path.join(d, "b"), 1e-4, 0.1, tension=True)
 
+    def test_rebuild_checkpoint_resume(self):
+        import meso_tpms as M
+        with tempfile.TemporaryDirectory() as d:
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, periodic=True, yield_strain=0.01, hardening=0.03)
+            M.write(s, os.path.join(d, "o"), 1e-3, 0.04)                     # hybrid: lists built once
+            self.assertIn("neigh_modify    once yes", open(os.path.join(d, "o", "in.compress")).read())
+            with self.assertRaises(ValueError):                              # restarts need rebuilds
+                M.write(s, os.path.join(d, "x"), 1e-3, 0.04, checkpoint=0.01)
+            m = M.write(s, os.path.join(d, "r"), 1e-3, 0.04, checkpoint=0.01, rebuild=True)
+            txt = open(os.path.join(d, "r", "in.compress")).read()
+            self.assertIn("neigh_modify    every 1 delay 0 check yes", txt)
+            self.assertIn(f"restart         {m['checkpoint_steps']} restart.*", txt)
+            res = open(os.path.join(d, "r", "in.resume")).read()
+            self.assertIn("read_restart", res)
+            self.assertNotIn("read_data", res)
+            self.assertEqual(res.count("bond_coeff"), txt.count("bond_coeff"))   # bpm/spring coeffs not in restarts
+            self.assertIn("append stress_strain.txt", res)
+            self.assertIn("run             ${nsteps} upto", res)
+            # trim_outputs drops rows and dump frames at or after the checkpoint step
+            with open(os.path.join(d, "r", "stress_strain.txt"), "w") as f:
+                f.write("# h\n# step strain\n0 0\n100 0.1\n200 0.2\n300 0.3\n")
+            with open(os.path.join(d, "r", "tpms.dump"), "w") as f:
+                for st in (0, 200, 400):
+                    f.write(f"ITEM: TIMESTEP\n{st}\nITEM: NUMBER OF ATOMS\n1\nITEM: ATOMS id\n1\n")
+            M.trim_outputs(os.path.join(d, "r"), 200)
+            rows = [l for l in open(os.path.join(d, "r", "stress_strain.txt")) if not l.startswith("#")]
+            self.assertEqual([r.split()[0] for r in rows], ["0", "100"])
+            self.assertEqual(open(os.path.join(d, "r", "tpms.dump")).read().count("ITEM: TIMESTEP"), 1)
+
 
 class TestConfig(unittest.TestCase):
     def test_json_and_cli(self):

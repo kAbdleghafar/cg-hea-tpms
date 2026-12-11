@@ -9,13 +9,15 @@
 #                    examples/meso_fracture_calibrate.sh); BUILD_F=0 skips them
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
+#   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
 set -e
+R=$(cd "$(dirname "$0")" && pwd)
 W=$(realpath -m "${1:-ti64_validation}"); MODE=${2:-run}; JOBS=${JOBS:-4}; mkdir -p "$W/runs"
 MAT="--nu 0.34 --yield-stress 1.0 --E-s 110"
 b(){ name=$1 surf=$2 rho=$3 res=$4 cells=$5; shift 5
   [ -f "$W/runs/$name/in.compress" ] && return
   python3 meso_tpms.py build --surface $surf --phase sheet --density $rho --cells $cells --periodic --res $res \
-    --erate 1e-4 $MAT --strain 0.15 --out-every 0.0001 --dump-every 0.01 "$@" --out "$W/runs/$name" | tail -1; }
+    --erate 1e-4 $MAT --strain 0.15 --out-every 0.0001 --dump-every 0.01 "$@" $EXTRA --out "$W/runs/$name" | tail -1; }
 b H1_G30 gyroid 0.4262 14 1 --hardening 1.0
 RB=${RES_B:-10}
 b B2_G30 gyroid 0.4262 $RB 2 --hardening 3.0
@@ -35,4 +37,4 @@ fi
 cd "$W/runs"                                            # serial lmp per run, largest first
 for d in H1_* B2_* R_* F_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
  | sort -rn | awk '{print $2}' \
- | xargs -r -P "$JOBS" -I{} sh -c 'cd {} && lmp -in in.compress -log log.lammps -nocite > run.out 2>&1; echo done {}'
+ | xargs -r -P "$JOBS" -I{} bash "$R/run_one.sh" {}

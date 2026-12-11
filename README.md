@@ -34,6 +34,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
 | `examples/meso_proof_hardening.sh`, `examples/meso_proof_hardening_analyze.py` | Hardening test: does yield or hardening / yield set the primitive network's collapse? |
 | `examples/validation/ti64_tpms/` | Open LPBF Ti-6Al-4V TPMS compression data (two Mendeley Data sets, CC BY 4.0) as clean CSVs, for validation |
+| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI) |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -579,17 +580,30 @@ beyond the knee.
   primitive network. Its struts and nodes are loaded under multiaxial stress, so its plastic
   response depends on the solid's ν.
 
-**LAMMPS issue and workaround.** The two networks need `bond_style hybrid` of two BPM styles.
-In LAMMPS 22 Jul 2025, the BPM bond history (`fix BOND_HISTORY`, which matches bonds by
-partner atom only) loses the plastic springs' rest lengths when neighbour lists are rebuilt:
-- A periodic solid's stress dropped by about 40 % at the first rebuild (~1.7 % strain).
-- The drop happened with or without duplicate pairs.
+**LAMMPS issue, workaround and patch.** The two networks need `bond_style hybrid` of two BPM
+styles. In LAMMPS 22 Jul 2025 and 30 Sep 2026, the BPM bond history (`fix BOND_HISTORY`)
+scrambles the plastic springs' rest lengths at the first neighbour-list rebuild:
+- A periodic solid's stress halved at the first rebuild (1.28 → 0.58 GPa at 2.4 % strain).
 - The same input with no rebuild gave a smooth curve.
+- Cause: on the first bond compute the history array is filled in the order of the hybrid
+  substyle's own bond list, but it is read back in the order of the full bond list.
 
-These runs therefore use `neigh_modify once yes` (lists built once). Bonds are unaffected,
-but new contacts between unbonded particles are not detected. That is fine at small and
-moderate strain; it is not suitable for densification. Plain perfectly plastic runs (ν 0.25,
-no hardening, one bond style) rebuild normally.
+By default these runs therefore use `neigh_modify once yes` (lists built once). Bonds are
+unaffected, but new contacts between unbonded particles are not detected. That is fine at
+small and moderate strain; it is not suitable for densification. Plain perfectly plastic runs
+(ν 0.25, no hardening, one bond style) rebuild normally.
+
+`patches/lammps-bpm-hybrid-history.patch` fixes the bug (apply with `patch -p1` in the LAMMPS
+source, then rebuild with the BPM package). With patched LAMMPS:
+- `--rebuild` restores the usual rebuilds. With 18 rebuilds or 2 MPI ranks, an 864-particle
+  plastic solid reproduces the no-rebuild curve to round-off.
+- `--checkpoint 0.01` (periodic runs) writes a restart file every 1 % strain and an
+  `in.resume`. After an interruption, `python3 meso_tpms.py resume DIR --lmp /path/to/lmp`
+  trims the outputs to the newest restart and continues. A resumed run matches an
+  uninterrupted one to 0.03 %.
+- Resuming works in serial only: on several MPI ranks, LAMMPS 30 Sep 2026 aborts in setup.
+- Restart files do not keep the `bpm/spring` coefficients under `bond_style hybrid`, so
+  `in.resume` sets all bond coefficients again.
 
 ## What FCC vs BCC changes
 
@@ -704,10 +718,11 @@ For a periodic TPMS cell this is the apparent stress of the cellular material.
 * No check can detect a wrong MEAM library-element order: take it from the potential's
   documentation.
 * Mesoscale model:
-  * Runs are serial: the `neigh_modify once yes` workaround makes MPI runs wrong, so run several
-    specimens at once instead.
-  * No densification: new contacts are not detected.
-  * No fracture calibration: `--break-strain` is a raw bond strain.
+  * Without the LAMMPS patch (`patches/`), runs are serial: the `neigh_modify once yes`
+    workaround makes MPI runs wrong, so run several specimens at once instead.
+  * Without the patch, no densification: new contacts are not detected (`--rebuild` needs it).
+  * `--break-strain` is calibrated in tension only (`examples/meso_fracture_calibrate.sh`: ε_c 0.125
+    gives the ~10 % elongation of LPBF Ti-6Al-4V at res 6).
   * Scans and defects aren't yet validated against compression tests of printed parts.
 
 ## Tests

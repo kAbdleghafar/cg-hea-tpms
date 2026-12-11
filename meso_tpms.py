@@ -27,7 +27,11 @@ Model
                  calibrations (YIELD_FIT, HARD_FIT) are for periodic solids with --yield-scatter 0.5.
                  Runs with the second network never rebuild their neighbour lists (neigh_modify
                  once yes; see write()), which ignores new contacts between unbonded particles:
-                 fine for small and moderate strains, not for densification.
+                 fine for small and moderate strains, not for densification. --rebuild lifts this
+                 with LAMMPS patched by patches/lammps-bpm-hybrid-history.patch.
+    --rebuild, --checkpoint  usual neighbour-list rebuilds (contacts, MPI; patched LAMMPS), and
+                 restart files every given strain with in.resume: `meso_tpms.py resume DIR`
+                 continues an interrupted periodic run (serial lmp).
     --break-strain  brittle bond failure.
     --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
                  --thickness-offset, --roughness, --porosity and --powder, printing defects on any
@@ -242,7 +246,8 @@ def physical(E_s=None, rho_s=None, cell=None):
     return dict(E_s_GPa=E_s, rho_s_gcc=rho_s, cell_m=cell, wave_speed_m_s=c, tau_s=cell / c)
 
 
-def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001, tension=False):
+def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001, tension=False,
+          checkpoint=0.0, rebuild=False):
     os.makedirs(out, exist_ok=True)
     pos, types, (b1, b2) = s["pos"], s["types"], s["bonds"]
     if s["periodic"]:
@@ -304,11 +309,14 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
         for bt, (bb, *_) in enumerate(table, 1):
             f.writelines(f"{k + j + 1} {bt} {i + 1} {l + 1}\n" for j, (i, l) in enumerate(bb))
             k += len(bb)
-    # LAMMPS (22 Jul 2025) BPM bond history (fix BOND_HISTORY) loses the plastic rest lengths at
-    # neighbour-list rebuilds when two BPM bond styles are hybridised: the stress drops by ~40 % at
-    # the first rebuild. With the second network the lists are built once and never rebuilt.
+    # LAMMPS (22 Jul 2025 .. 30 Sep 2026) BPM bond history (fix BOND_HISTORY) scrambles the stored rest
+    # lengths at the first neighbour-list rebuild when BPM bond styles are hybridised (the stress halves):
+    # on the first compute the history is indexed by the hybrid sub-list, later by the full bond list.
+    # Unpatched, the lists are built once and never rebuilt; rebuild=True (--rebuild) needs LAMMPS with
+    # patches/lammps-bpm-hybrid-history.patch, and is what allows restarts (--checkpoint) and MPI.
     neigh = ("neigh_modify    once yes        # no rebuilds: BPM bond history + bond_style hybrid "
-             "(see meso_tpms.py)" if len(styles) > 1 else "neigh_modify    every 1 delay 0 check yes")
+             "(see meso_tpms.py)" if len(styles) > 1 and not rebuild
+             else "neigh_modify    every 1 delay 0 check yes")
     u = units or {}
     unit_note = (f"# Physical units: E_s = {u['E_s_GPa']:g} GPa, rho_s = {u['rho_s_gcc']:g} g/cm3, "
                  f"cell = {u['cell_m']:g} m -> stress x {u['E_s_GPa']:g} GPa, tau = {u['tau_s']:.4g} s,\n"
@@ -346,6 +354,11 @@ variable        bonds equal c_nbt/2
 """
     if tension and not s["periodic"]:
         raise ValueError("--tension needs --periodic")
+    if checkpoint > 0 and not s["periodic"]:
+        raise ValueError("--checkpoint needs --periodic")
+    if checkpoint > 0 and not rebuild:
+        raise ValueError("--checkpoint needs --rebuild (patched LAMMPS): restart files lose the BPM bond "
+                         "history of runs without neighbour-list rebuilds")
     if s["periodic"] and tension:
         body = f"""
 # ---- infinite lattice: STRETCH z (fix deform), x and y at zero stress (Berendsen) ----
@@ -424,8 +437,16 @@ dump            d1 all custom {ndump} tpms.dump id type x y z c_nb
 dump_modify     d1 sort id
 run             ${{nsteps}}
 """
+    if checkpoint > 0:
+        nck = max(nout, nout * int(round(checkpoint / (erate * dt) / nout)))
+        tail = tail.replace("run             ${nsteps}\n",
+                            f"restart         {nck} restart.*      # checkpoints: continue with lmp -in in.resume\n"
+                            "run             ${nsteps}\n")
     with open(os.path.join(out, "in.compress"), "w") as f:
         f.write(head + body + tail)
+    if checkpoint > 0:
+        with open(os.path.join(out, "in.resume"), "w") as f:
+            f.write(resume_input(head + body + tail, s["cells"], tension))
     meta = {k: v for k, v in s.items() if k not in ("pos", "types", "bonds")}
     meta.update(n_particles=len(pos), n_bonds=len(b1) + len(b2), erate=erate, strain=strain,
                 steps=nsteps, quasi_static_number=erate * float(np.ptp(pos[:, 2])), units=units)
@@ -433,9 +454,104 @@ run             ${{nsteps}}
         meta["erate_per_s"] = erate / units["tau_s"]
     if tension:
         meta["tension"] = True
+    if checkpoint > 0:
+        meta["checkpoint_steps"] = nck
+    if rebuild:
+        meta["rebuild"] = True
     with open(os.path.join(out, "meso.json"), "w") as f:
         json.dump(meta, f, indent=2, default=float)
     return meta
+
+
+def resume_input(txt, cells, tension):
+    """in.resume: continue a periodic run from its newest checkpoint (restart.<step>). Bonds, their stored
+    rest lengths (BPM bond history), velocities and styles come from the restart file; bond coefficients
+    are given again (restart files miss those of bpm/spring under bond_style hybrid); the original box is
+    written in; fix deform keeps the original engineering strain rate; output is appended."""
+    keep, skip = [], ("units", "dimension", "boundary", "atom_style", "special_bonds", "bond_style",
+                      "pair_style", "pair_coeff", "timestep", "restart")
+    for line in txt.splitlines():
+        w = line.split()
+        if w and w[0] == "read_data":
+            line = "read_restart    restart.*                              # newest checkpoint"
+        elif w and w[0] in skip:
+            continue
+        elif line.startswith("variable        lz0 equal"):
+            line = f"variable        lz0 equal {cells[2]:g}                          # original box"
+        elif line.startswith("variable        lx0 equal"):
+            line = f"variable        lx0 equal {cells[0]:g}"
+        elif line.startswith("variable        ly0 equal"):
+            line = f"variable        ly0 equal {cells[1]:g}"
+        elif line.startswith("fix             def all deform"):
+            # erate is relative to the box when the fix is defined: rescale to keep the original rate
+            sign = "" if tension else "-"
+            line = (f"fix             def all deform 1 z erate {sign}$(v_erate*v_lz0/lz) remap x"
+                    "   # same engineering rate")
+        elif "file stress_strain.txt" in line:
+            line = line.replace("file stress_strain.txt", "append stress_strain.txt")
+        elif line.startswith("dump_modify     d1"):
+            line += " append yes"
+        elif line.startswith("run             ${nsteps}"):
+            line = "run             ${nsteps} upto"
+        keep.append(line)
+    return "\n".join(keep).replace("# Mesoscale", "# RESUME of a mesoscale", 1) + "\n"
+
+
+def trim_outputs(d, step):
+    """Drop what an interrupted run wrote at or after timestep `step` (the checkpoint it resumes from):
+    rows of stress_strain.txt and frames of tpms.dump, which in.resume appends to again."""
+    p = os.path.join(d, "stress_strain.txt")
+    if os.path.exists(p):
+        with open(p) as f:
+            lines = [l for l in f if l.startswith("#") or not l.split() or int(float(l.split()[0])) < step]
+        with open(p, "w") as f:
+            f.writelines(lines)
+    p = os.path.join(d, "tpms.dump")
+    if os.path.exists(p):
+        out, keep, frame = [], True, []
+        with open(p) as f:
+            for l in f:
+                if l.startswith("ITEM: TIMESTEP"):
+                    if keep:
+                        out += frame
+                    frame, keep = [l], None
+                    continue
+                if keep is None:
+                    keep = int(l) < step
+                frame.append(l)
+        if keep:
+            out += frame
+        with open(p, "w") as f:
+            f.writelines(out)
+
+
+def resume(d, lmp="lmp", dry_run=False):
+    """Continue the --checkpoint run in directory d: newest restart.<step>, outputs trimmed to it, in.resume."""
+    import glob
+    import warnings
+    import shlex
+    import subprocess
+    if not os.path.exists(os.path.join(d, "in.resume")):
+        raise SystemExit(f"{d}: no in.resume (build with --checkpoint)")
+    if os.path.exists(os.path.join(d, "log.lammps")) and "Total wall" in open(os.path.join(d, "log.lammps")).read():
+        print(f"{d}: finished, nothing to resume")
+        return
+    steps = sorted(int(p.rsplit(".", 1)[1]) for p in glob.glob(os.path.join(d, "restart.*"))
+                   if p.rsplit(".", 1)[1].isdigit())
+    if not steps:
+        raise SystemExit(f"{d}: no restart files yet, start again with {lmp} -in in.compress")
+    trim_outputs(d, steps[-1])
+    for st in steps[:-1]:                                   # keep only the newest (and its predecessor)
+        if st != steps[-2]:
+            os.remove(os.path.join(d, f"restart.{st}"))
+    if any(w in lmp for w in ("mpirun", "mpiexec", "srun")):
+        warnings.warn("resuming on several MPI ranks fails in LAMMPS 30Sep2026 (message truncated in setup); "
+                      "resume with serial lmp")
+    cmd = shlex.split(lmp) + ["-in", "in.resume", "-log", "log.lammps", "-nocite"]
+    print(f"{d}: resume from step {steps[-1]}: {' '.join(cmd)}")
+    if not dry_run:
+        with open(os.path.join(d, "run.out"), "a") as f:
+            subprocess.run(cmd, cwd=d, stdout=f, stderr=subprocess.STDOUT, check=True)
 
 
 def fit(path, lo, hi):
@@ -503,6 +619,13 @@ def main():
                             "simultaneous yielding of identical bonds (0 = all equal)")
         b.add_argument("--break-strain", type=float, default=0.0, help="bond failure strain (0 = elastic)")
         if name == "build":
+            b.add_argument("--checkpoint", type=float, default=0.0,
+                           help="with --periodic: write a restart file every this much strain (e.g. 0.005) "
+                                "and in.resume; after an interruption run lmp -in in.resume")
+            b.add_argument("--rebuild", action="store_true",
+                           help="rebuild neighbour lists as usual; needs LAMMPS patched with "
+                                "patches/lammps-bpm-hybrid-history.patch when the hardening overlay is on "
+                                "(unpatched: lists built once); allows --checkpoint and MPI runs")
             b.add_argument("--tension", action="store_true",
                            help="stretch instead of compress (with --periodic; stress and strain tension positive), "
                                 "e.g. to calibrate --break-strain on a periodic solid")
@@ -545,6 +668,10 @@ def main():
     vz.add_argument("--noise", type=float, default=0.0, help="grey noise, fraction of the full range")
     vz.add_argument("--seed", type=int, default=0)
     vz.add_argument("--out", required=True, help=".npy, or .tif for a TIFF stack (slices along z)")
+    rs = sub.add_parser("resume", help="continue an interrupted --checkpoint run from its newest restart file")
+    rs.add_argument("dirs", nargs="+", help="run directories (built with --checkpoint)")
+    rs.add_argument("--lmp", default="lmp", help="LAMMPS command, e.g. 'mpirun -np 4 /path/to/lmp' (patched)")
+    rs.add_argument("--dry-run", action="store_true", help="only trim the outputs and print the command")
     an = sub.add_parser("analyze")
     an.add_argument("files", nargs="+")
     an.add_argument("--fit", nargs=2, type=float, default=(0.002, 0.01))
@@ -553,6 +680,10 @@ def main():
     warnings.formatwarning = lambda msg, *args, **kw: f"  WARNING: {msg}\n"
     if a.cmd == "analyze":
         analyze(a.files, a.fit)
+        return
+    if a.cmd == "resume":
+        for d in a.dirs:
+            resume(d, a.lmp, a.dry_run)
         return
     cells = a.cells * 3 if len(a.cells) == 1 else a.cells
     cell_um = a.cell_size * 1e6 if a.cell_size else 1000.0          # µm lengths -> cell units
@@ -603,7 +734,8 @@ def main():
             print(f"SKIP {e}")
             continue
         m = write(s, out, erate, a.strain, a.dump_every, units=units, out_every=a.out_every,
-                  tension=getattr(a, "tension", False))
+                  tension=getattr(a, "tension", False), checkpoint=getattr(a, "checkpoint", 0.0),
+                  rebuild=getattr(a, "rebuild", False))
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))

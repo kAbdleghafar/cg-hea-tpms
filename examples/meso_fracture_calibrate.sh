@@ -4,6 +4,7 @@
 # relieved (E 110 GPa, yield 1.0 GPa, hardening 3.0 GPa, nu 0.34, elongation ~10 %).
 # Usage (repo root): bash examples/meso_fracture_calibrate.sh [WORKDIR]
 #   BREAKS="0.10 0.125 0.15 0.175" RES=6 MODE=tension|compression STRAIN=0.25 JOBS=4
+#   EXTRA="--rebuild" LMP=/path/to/patched/lmp: LAMMPS with patches/lammps-bpm-hybrid-history.patch
 # Then: python3 examples/meso_fracture_calibrate.py WORKDIR
 set -e
 W=$(realpath -m "${1:-meso_fracture_cal}"); JOBS=${JOBS:-4}; mkdir -p "$W/runs"
@@ -14,8 +15,8 @@ for b in $BREAKS; do
   [ -f "$d/in.compress" ] && continue
   python3 meso_tpms.py build --surface solid --cells 1 --periodic --res $RES --erate 1e-4 $MAT \
     --break-strain $b --strain $STRAIN --out-every 0.001 --dump-every 0.05 \
-    $( [ "$MODE" = tension ] && echo --tension ) --out "$d" | tail -1
+    $( [ "$MODE" = tension ] && echo --tension ) $EXTRA --out "$d" | tail -1
 done
 cd "$W/runs"
 for d in ${MODE}_res${RES}_eb*/; do d=${d%/}; grep -qs "Total wall" $d/log.lammps || echo $d; done \
- | xargs -r -P "$JOBS" -I{} sh -c 'cd {} && lmp -in in.compress -log log.lammps -nocite > run.out 2>&1; echo done {}'
+ | xargs -r -P "$JOBS" -I{} sh -c 'cd {} && ${LMP:-lmp} -in in.compress -log log.lammps -nocite > run.out 2>&1; echo done {}'
