@@ -39,8 +39,8 @@ def main():
     ap.add_argument("--dense", type=float, default=0.35)
     a = ap.parse_args()
     runs = os.path.join(a.workdir, "runs")
-    have = lambda lab: os.path.exists(os.path.join(runs, lab, "stress_strain.txt"))
-    es, ss = curve(os.path.join(runs, "solid"))
+    have = lambda lab: compare.run_file(os.path.join(runs, lab)) is not None
+    es, ss = compare.run_curve(os.path.join(runs, "solid"))
     sy_red, E_red = yield_point(es, ss)
     sc = a.bulk_yield / sy_red
     sol, E = ss * sc, E_red * sc
@@ -54,15 +54,15 @@ def main():
         exp = compare.describe(em, sm, True)
         tests[lab] = (em, sm, exp)
         if have(lab) and geo[lab] >= a.dense:
-            el, sl = curve(os.path.join(runs, lab))
+            el, sl = compare.run_curve(os.path.join(runs, lab))
             m = (el >= 1e-4) & (el <= 5e-4)
             inv.append(1 / exp["E"] - 1 / (np.polyfit(el[m], sl[m], 1)[0] / E_red * a.bulk_E))
     C = float(np.mean(inv))
     test = {k: (em - exp["e0"] - C * sm, sm, exp) for k, (em, sm, exp) in tests.items()}
 
     def run(lab):
-        el, sl = curve(os.path.join(runs, lab))
-        d = np.loadtxt(os.path.join(runs, lab, "stress_strain.txt"), comments="#", ndmin=2)
+        el, sl = compare.run_curve(os.path.join(runs, lab))
+        d = np.loadtxt(compare.run_file(os.path.join(runs, lab)), comments="#", ndmin=2)
         return el, sl * sc, d[:, 4] / d[0, 4]                         # strain, MPa, bond fraction
 
     import matplotlib

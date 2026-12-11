@@ -31,7 +31,7 @@ def main():
     ap.add_argument("--dense", type=float, default=0.35)
     a = ap.parse_args()
     runs = os.path.join(a.workdir, "runs")
-    es, ss = curve(os.path.join(runs, "solid"))
+    es, ss = compare.run_curve(os.path.join(runs, "solid"))
     meta = json.load(open(os.path.join(runs, "solid", "meso.json")))
     sy_red, E_red = yield_point(es, ss)
     sc = a.bulk_yield / sy_red
@@ -44,7 +44,7 @@ def main():
     # machine compliance from the dense specimens with the model moduli (as in compare.py)
     data, inv = {}, []
     for lab, surf in compare.CASES:
-        el, sl = curve(os.path.join(runs, lab))
+        el, sl = compare.run_curve(os.path.join(runs, lab))
         em, sm = curve(os.path.join(HERE, f"A_{lab}.csv"))
         exp = compare.describe(em, sm, True)
         m = (el >= 1e-4) & (el <= 5e-4)

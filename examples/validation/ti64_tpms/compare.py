@@ -31,6 +31,30 @@ CASES = [("G15", "gyroid"), ("G30", "gyroid"), ("G45", "gyroid"),
 COL = {"15": "#9cc3f0", "30": "#4a8fdc", "45": "#0f4a96"}
 
 
+def run_file(run):
+    """The longest stress-strain record of a run directory: stress_strain.txt, or a partial curve saved from
+    an interrupted run (stress_strain.partial<N>.txt) if longer. None if there is none."""
+    import glob
+    best, n = None, 0
+    for p in [os.path.join(run, "stress_strain.txt")] + sorted(glob.glob(os.path.join(run, "stress_strain.partial*.txt"))):
+        if os.path.exists(p):
+            k = len(np.loadtxt(p, comments="#", ndmin=2))
+            if k > n:
+                best, n = p, k
+    return best
+
+
+def run_curve(run):
+    """Strain and stress (E_s units) of a run directory from run_file(); notes when a partial curve is used."""
+    p = run_file(run)
+    if p is None:
+        raise FileNotFoundError(f"{run}: no stress-strain record")
+    if not p.endswith("stress_strain.txt"):
+        print(f"note: {os.path.basename(run)} from the partial curve {os.path.basename(p)}")
+    d = np.loadtxt(p, comments="#", ndmin=2)
+    return d[:, 1], d[:, 2]
+
+
 def inelastic(e, s, measured):
     """Inelastic strain, the fitted loading slope (MPa per unit strain) and the strain offset."""
     if measured:
@@ -71,7 +95,7 @@ def main(argv=None):
     ap.add_argument("--compliance", type=float, help="machine compliance C in 1/GPa instead of fitting it")
     a = ap.parse_args(argv)
     runs = os.path.join(a.workdir, "runs")
-    es, ss = curve(os.path.join(runs, "solid"))
+    es, ss = run_curve(os.path.join(runs, "solid"))
     try:
         sy_red, E_red = yield_point(es, ss)
         scale = a.bulk_yield / sy_red
@@ -85,9 +109,9 @@ def main(argv=None):
     rows, plots = [], []
     for lab, surf in CASES:
         run = os.path.join(runs, lab)
-        if not os.path.exists(os.path.join(run, "stress_strain.txt")):
+        if run_file(run) is None:
             print(f"{lab}: not started"); continue
-        el, sl = curve(run)
+        el, sl = run_curve(run)
         if a.bulk:
             K = knockdown((el, sl), (es, ss))
             eb, sb = curve(a.bulk)
@@ -101,7 +125,8 @@ def main(argv=None):
         em, sm = curve(os.path.join(HERE, f"A_{lab}.csv"))
         exp = describe(em, sm, True)
         g = geo[(surf, int(lab[1:]))]
-        done = "Total wall" in open(os.path.join(run, "log.lammps")).read()
+        log = os.path.join(run, "log.lammps")
+        done = os.path.exists(log) and "Total wall" in open(log).read()
         rows.append(dict(case=lab, surface=surf, printed_density=float(g["printed_density"]),
                          sim_strain=round(float(el.max()), 4), sim_done=done,
                          exp_yield=exp["sy"], sim_yield=sim["sy"], exp_peak=exp["peak"],
