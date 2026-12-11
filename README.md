@@ -568,12 +568,62 @@ with `checks.py` and `hardening_sensitivity.py`.
    - Fracture is sensitive to round-off, so the strain at each drop scatters by a few tenths of a
      percent between otherwise identical runs.
 
+**Follow-ups: fracture with 1 GPa hardening, and a finite specimen.**
+
+![Fracture with 1 GPa hardening; finite block vs periodic cell](examples/validation/ti64_tpms/figures/checks_h1.png)
+
+4. **Fracture with 1 GPa hardening brings the peaks to within about 10 % of the tests.**
+   - The tension bar with ε_c 0.125 still fails at 10.1 % with 1 GPa (10.0 % with 3 GPa), so
+     the fracture calibration carries over.
+   - Peak, model vs test: G30 265 vs 243 MPa, G45 431 vs 425, P15 72 vs 72, P30 238 vs 221,
+     P45 452 vs 400 MPa.
+   - Strain at the peak: the gyroids still peak early (G30 4.1 % vs 5.3 %, G45 3.5 % vs 7.3 %),
+     and the primitives late (P15 6.0 % vs 4.2 %, P30 6.1 % vs 5.3 %, P45 7.8 % vs 5.6 %).
+   - Collapse (first fall below 90 % of the peak): P30 8.5 % vs 9.1 %. The gyroids collapse too
+     early (G30 6.3 % vs 8.9 %, G45 5.4 % vs 12.4 %) and P15 too late (9.5 % vs 5.9 %).
+5. **A finite 3×3×3 block with free sides fails the way printed lattices do.**
+   - Setup: bonded grips, no periodic boundaries, resolution 10, compared with a periodic cell
+     at the same resolution and settings (`FB_*` vs `F1R_*` in `run_checks.sh`).
+   - The gyroid breaks along a diagonal shear band. The primitive breaks in a flat band through
+     the middle row of cells, which then collapses layer by layer.
+   - The free sides lower the peak and bring the collapse forward. Results (strains at the peak,
+     and where the stress first falls below 90 % and 70 % of it):
+
+     | | Peak (MPa) | At peak | Below 90 % | Below 70 % |
+     |---|---|---|---|---|
+     | G30 test | 243 | 5.3 % | 8.9 % | 10.6 % |
+     | G30 finite block | 229 | 3.2 % | 4.3 % | 6.5 % |
+     | G30 periodic cell | 249 | 5.0 % | 6.4 % | 9.1 % |
+     | P30 test | 221 | 5.3 % | 9.1 % | 10.5 % |
+     | P30 finite block | 204 | 4.7 % | 7.4 % | 8.7 % |
+     | P30 periodic cell | 217 | 6.4 % | 8.9 % | 13.0 % |
+
+   - At resolution 10 the periodic cell matches the test peaks within 2 %; the finite block is
+     6–8 % below them.
+   - The 10 mm test cubes sit between the two. From their wall thicknesses they hold about 5
+     gyroid or 3.5–4 primitive cells across, more than the block, so less of each lies near a free
+     side. The bonded grips also hold the ends more firmly than platens with friction.
+
+   | Gyroid G30: diagonal shear band | Primitive P30: layer collapse |
+   |---|---|
+   | ![G30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_G30.gif) | ![P30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_P30.gif) |
+
+   Violet: particles that lost bonds (`examples/meso_animate.py --cracks`). MP4 versions are in
+   `figures/`.
+6. **Bonds also break in compression.** LAMMPS `bpm/spring` and `bpm/spring/plastic` break a
+   bond when |strain| > ε_c, so a bond shortened by 12.5 % breaks like one stretched by 12.5 %.
+   The tension calibration cannot see this. In compression, though, it removes bonds on the
+   inner side of every plastic hinge, where real metal would not crack. This is a likely cause
+   of the early gyroid collapse; a tension-only criterion would need a further patch.
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
 - Plateau: needs the real bulk hardening of the printed material.
-- Collapse strain: indicative only, and only with `--break-strain` calibrated to the alloy's
-  elongation.
+- Peak stress: within about 10 % with the bulk hardening near 1 GPa and `--break-strain`
+  calibrated to the alloy's elongation.
+- Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
+  layer collapse) but collapses early; the periodic cell is closer for the primitive.
 - Thin LPBF walls need their real, load-bearing thickness (`--thickness-offset`, a µCT scan),
   not the weighed density.
 

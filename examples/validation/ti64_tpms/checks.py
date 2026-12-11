@@ -195,9 +195,31 @@ def main():
             rows.append(dict(check="finite", case=lab, **{f"r{round(100 * q)}": v for q, v in zip(PTS, r)},
                              F_peak=sb2[fp], F_e_peak=eb[fp], F_e_collapse=eb[fc] if fc is not None else np.nan,
                              bonds_left=bb[-1]))
+        print(f"\n(g) peak (MPa) and strain at peak / below 90 % / below 70 % of the peak: test, finite block, "
+              "periodic cell")
+
+        def drops(e, s):
+            ip = compare.first_peak(e, s)[0]
+            out = [s[ip], e[ip]]
+            for f in (0.9, 0.7):
+                k = np.where(s[ip:] < f * s[ip])[0]
+                out.append(e[ip + k[0]] if len(k) else np.nan)
+            return out
+
+        print(f"{'case':5s} {'':6s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s}")
+        for lab in ("G30", "P30"):
+            if not (have("F1R_" + lab) and have("FB_" + lab)):
+                continue
+            for name, (e, s) in (("test", test[lab][:2]), ("block", run("FB_" + lab)[:2]),
+                                 ("cell", run("F1R_" + lab)[:2])):
+                pk, ep, e90, e70 = drops(e, s)
+                print(f"{lab:5s} {name:6s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}%")
+                rows.append(dict(check="finite_vs_test", case=f"{lab} {name}", peak=pk, e_peak=ep,
+                                 e_90=e90, e_70=e70))
         ax.set_title("(g) Finite 3×3×3 block vs periodic cell (res 10, 1 GPa, bonds break)")
         for x in ax2:
             style(x)
+        ax2[2].legend(frameon=False, fontsize=8, loc="lower center")
         fig2.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa. Finite blocks: free sides, "
                   "bonded grips; strain from the grip displacement, stress = force / block footprint.",
                   fontsize=8.5, color="#6b6b6b")
