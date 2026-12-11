@@ -559,6 +559,10 @@ with `checks.py` and `hardening_sensitivity.py`.
      (test: 11.7 %).
    - The primitives fail later than their tests. P45 drops at about 14.8 % vs 6.7 % in the test;
      P30 only softens gradually.
+   - Thin walls:
+     - P15 matches the test peak (77 vs 72 MPa) but peaks and fails later: 8.6 % and 10.6 % vs
+       4.2 % and 5.9 % in the test.
+     - G15 stays about 2.6× too strong (138 vs 52 MPa), because of its inflated printed density.
    - Fracture is sensitive to round-off, so the strain at each drop scatters by a few tenths of a
      percent between otherwise identical runs.
 
