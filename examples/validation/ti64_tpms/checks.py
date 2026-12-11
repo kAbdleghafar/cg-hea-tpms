@@ -13,6 +13,9 @@ periodic single cells keep hardening?
     against the tests and the runs without breaking.
 (e) The same with bulk hardening 1 GPa (F1_*), and (g) finite 3x3x3 blocks with free sides (FB_*) against
     periodic cells with the same settings (F1R_*): checks_h1.png.
+(h) Tension-only breaking (--break-tension-only, patched LAMMPS): gyroid cells T1_* and the finite block
+    TB_G30 with its periodic reference T1R_G30, against the tests and the runs where compressed bonds break
+    too (F1_*, FB_G30, F1R_G30): checks_tension_only.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
 """
@@ -31,6 +34,16 @@ PTS = (0.02, 0.04, 0.06, 0.10)
 
 def at(e, s, q):
     return float(np.interp(q, e, s)) if len(e) and e.max() >= q else np.nan
+
+
+def drops(e, s):
+    """Peak stress, strain at the peak, and strains where the stress first falls below 90 % and 70 % of it."""
+    ip = compare.first_peak(e, s)[0]
+    out = [s[ip], e[ip]]
+    for f in (0.9, 0.7):
+        k = np.where(s[ip:] < f * s[ip])[0]
+        out.append(e[ip + k[0]] if len(k) else np.nan)
+    return out
 
 
 def main():
@@ -198,14 +211,6 @@ def main():
         print(f"\n(g) peak (MPa) and strain at peak / below 90 % / below 70 % of the peak: test, finite block, "
               "periodic cell")
 
-        def drops(e, s):
-            ip = compare.first_peak(e, s)[0]
-            out = [s[ip], e[ip]]
-            for f in (0.9, 0.7):
-                k = np.where(s[ip:] < f * s[ip])[0]
-                out.append(e[ip + k[0]] if len(k) else np.nan)
-            return out
-
         print(f"{'case':5s} {'':6s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s}")
         for lab in ("G30", "P30"):
             if not (have("F1R_" + lab) and have("FB_" + lab)):
@@ -226,6 +231,42 @@ def main():
         fig2.tight_layout(rect=(0, 0.04, 1, 1))
         fig2.savefig(os.path.join(a.workdir, "checks_h1.png"), dpi=130)
         print("wrote", os.path.join(a.workdir, "checks_h1.png"))
+    if any(have(p + "G30") for p in ("T1_", "TB_")):
+        print("\n(h) tension-only breaking: peak (MPa) and strain at peak / below 90 % / below 70 % of the peak")
+        print(f"{'case':5s} {'':22s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}")
+        fig3, ax3 = plt.subplots(1, 2, figsize=(13, 5.2))
+        sets = (("G30", "G45"), ax3[0], (("F1_", "compressed bonds break", "--"), ("T1_", "tension only", "-"))), \
+               (("G30",), ax3[1], (("F1R_", "periodic, both", ":"), ("T1R_", "periodic, tension only", "-."),
+                                   ("FB_", "finite block, both", "--"), ("TB_", "finite block, tension only", "-")))
+        for labs, ax, variants in sets:
+            for lab in labs:
+                c = cols[lab[1:]]
+                e, s_ = test[lab][:2]
+                ax.plot(100 * e, s_, color=c, lw=2.4, alpha=0.4, label=f"test {lab}")
+                pk, ep, e90, e70 = drops(e, s_)
+                print(f"{lab:5s} {'test':22s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}%")
+                for pre, name, ls in variants:
+                    if not have(pre + lab):
+                        continue
+                    e, s_, bf = run(pre + lab)
+                    if e.max() < 0.01:
+                        continue
+                    ax.plot(100 * e, s_, color=c, lw=1.5, ls=ls, label=f"{lab} {name}")
+                    pk, ep, e90, e70 = drops(e, s_)
+                    print(f"{lab:5s} {name:22s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
+                          f"{100 * bf[-1]:9.1f}%" + ("" if e.max() > 0.149 else f"  (run at {100 * e.max():.1f} %)"))
+                    rows.append(dict(check="tension_only", case=f"{pre}{lab}", peak=pk, e_peak=ep, e_90=e90,
+                                     e_70=e70, bonds_left=bf[-1]))
+        ax3[0].set_title("(h) Gyroid cells, hardening 1 GPa: compressed bonds break too vs tension only")
+        ax3[1].set_title("(i) G30: finite 3×3×3 block and periodic cell (res 10)")
+        for x in ax3:
+            style(x)
+        fig3.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa. Tension only: "
+                  "--break-tension-only (bond keyword break/compression no, patched LAMMPS).",
+                  fontsize=8.5, color="#6b6b6b")
+        fig3.tight_layout(rect=(0, 0.04, 1, 1))
+        fig3.savefig(os.path.join(a.workdir, "checks_tension_only.png"), dpi=130)
+        print("wrote", os.path.join(a.workdir, "checks_tension_only.png"))
     if rows:
         keys = list(dict.fromkeys(k for r in rows for k in r))
         with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:
