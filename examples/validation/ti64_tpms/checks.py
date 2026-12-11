@@ -233,7 +233,7 @@ def main():
         print("wrote", os.path.join(a.workdir, "checks_h1.png"))
     if any(have(p + "G30") for p in ("T1_", "TB_")):
         print("\n(h) tension-only breaking: peak (MPa) and strain at peak / below 90 % / below 70 % of the peak")
-        print(f"{'case':5s} {'':22s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}")
+        print(f"{'case':5s} {'':26s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}")
         fig3, ax3 = plt.subplots(1, 2, figsize=(13, 5.2))
         sets = (("G30", "G45"), ax3[0], (("F1_", "compressed bonds break", "--"), ("T1_", "tension only", "-"))), \
                (("G30",), ax3[1], (("F1R_", "periodic, both", ":"), ("T1R_", "periodic, tension only", "-."),
@@ -244,7 +244,7 @@ def main():
                 e, s_ = test[lab][:2]
                 ax.plot(100 * e, s_, color=c, lw=2.4, alpha=0.4, label=f"test {lab}")
                 pk, ep, e90, e70 = drops(e, s_)
-                print(f"{lab:5s} {'test':22s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}%")
+                print(f"{lab:5s} {'test':26s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}%")
                 for pre, name, ls in variants:
                     if not have(pre + lab):
                         continue
@@ -253,7 +253,7 @@ def main():
                         continue
                     ax.plot(100 * e, s_, color=c, lw=1.5, ls=ls, label=f"{lab} {name}")
                     pk, ep, e90, e70 = drops(e, s_)
-                    print(f"{lab:5s} {name:22s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
+                    print(f"{lab:5s} {name:26s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
                           f"{100 * bf[-1]:9.1f}%" + ("" if e.max() > 0.149 else f"  (run at {100 * e.max():.1f} %)"))
                     rows.append(dict(check="tension_only", case=f"{pre}{lab}", peak=pk, e_peak=ep, e_90=e90,
                                      e_70=e70, bonds_left=bf[-1]))
