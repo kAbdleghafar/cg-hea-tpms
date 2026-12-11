@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Follow-up checks of the Ti-6Al-4V validation (run_checks.sh): why do the tests peak and collapse while the
+periodic single cells keep hardening?
+
+    python3 examples/validation/ti64_tpms/checks.py WORKDIR [--bulk-yield 1000]
+
+(a) Hardening: G30 run with bulk hardening 1 GPa (H1_G30) against the knockdown prediction, K of the 3 GPa
+    run x the bulk curve with 1 GPa (as hardening_sensitivity.py does). Agreement means one run per lattice
+    serves any hardening.
+(b) Block size: 2x2x2 periodic blocks (B2_*) against single cells at the same resolution (R_*). A band of
+    cells can buckle or shear in a block, not in one periodic cell.
+(c) Fracture: the six lattices with bond breaking (F_*, break strain from meso_fracture_calibrate.sh)
+    against the tests and the runs without breaking.
+Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
+the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
+"""
+import argparse, csv, json, os, sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+from meso_predict import curve, yield_point, knockdown, predict  # noqa: E402
+import compare  # noqa: E402
+
+PTS = (0.02, 0.04, 0.06, 0.10)
+
+
+def at(e, s, q):
+    return float(np.interp(q, e, s)) if len(e) and e.max() >= q else np.nan
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("workdir")
+    ap.add_argument("--bulk-yield", type=float, default=1000.0)
+    ap.add_argument("--bulk-E", type=float, default=110000.0)
+    ap.add_argument("--dense", type=float, default=0.35)
+    a = ap.parse_args()
+    runs = os.path.join(a.workdir, "runs")
+    have = lambda lab: os.path.exists(os.path.join(runs, lab, "stress_strain.txt"))
+    es, ss = curve(os.path.join(runs, "solid"))
+    sy_red, E_red = yield_point(es, ss)
+    sc = a.bulk_yield / sy_red
+    sol, E = ss * sc, E_red * sc
+    H_run = json.load(open(os.path.join(runs, "solid", "meso.json")))["hardening"] * a.bulk_E
+    geo = {r["surface"][0].upper() + str(round(float(r["design_density"]) * 100)): float(r["printed_density"])
+           for r in csv.DictReader(open(os.path.join(HERE, "geometry_A.csv")))}
+
+    tests, inv = {}, []                                   # measured curves; compliance as in compare.py
+    for lab, surf in compare.CASES:
+        em, sm = curve(os.path.join(HERE, f"A_{lab}.csv"))
+        exp = compare.describe(em, sm, True)
+        tests[lab] = (em, sm, exp)
+        if have(lab) and geo[lab] >= a.dense:
+            el, sl = curve(os.path.join(runs, lab))
+            m = (el >= 1e-4) & (el <= 5e-4)
+            inv.append(1 / exp["E"] - 1 / (np.polyfit(el[m], sl[m], 1)[0] / E_red * a.bulk_E))
+    C = float(np.mean(inv))
+    test = {k: (em - exp["e0"] - C * sm, sm, exp) for k, (em, sm, exp) in tests.items()}
+
+    def run(lab):
+        el, sl = curve(os.path.join(runs, lab))
+        d = np.loadtxt(os.path.join(runs, lab, "stress_strain.txt"), comments="#", ndmin=2)
+        return el, sl * sc, d[:, 4] / d[0, 4]                         # strain, MPa, bond fraction
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axs = plt.subplots(2, 2, figsize=(13, 9.5))
+    rows = []
+    fmt = lambda v: f"{v:7.2f}" if np.isfinite(v) else f"{'-':>7s}"
+    hdr = " ".join(f"{'@' + str(round(100 * q)) + '%':>7s}" for q in PTS)
+    print(f"machine compliance {1000 * C:.4f} /GPa; solid scale {sc:.4g} MPa per E_s")
+
+    # (a) hardening
+    ax = axs[0, 0]
+    ec, sm, _ = test["G30"]
+    ax.plot(100 * ec, sm, color="#4a8fdc", lw=2.2, label="test G30")
+    if have("G30") and have("H1_G30"):
+        e3, s3, _ = run("G30")
+        e1, s1, _ = run("H1_G30")
+        h1 = json.load(open(os.path.join(runs, "H1_G30", "meso.json")))["hardening"] * a.bulk_E
+        K = knockdown((e3, s3 / sc), (es, ss))
+        sb = sol - (H_run - h1) * np.clip(es - sol / E, 0, None)
+        ok = es <= e3.max()
+        p = predict(K, es[ok], sb[ok], E, a.bulk_yield)
+        ax.plot(100 * e3, s3, color="#0f4a96", lw=1.5, ls="--", label=f"run, H {H_run / 1000:g} GPa")
+        ax.plot(100 * e1, s1, color="#c2410c", lw=1.5, ls="--", label=f"run, H {h1 / 1000:g} GPa")
+        ax.plot(100 * es[ok], p, color="#c2410c", lw=1.2, ls=":", label=f"K x bulk curve with H {h1 / 1000:g} GPa")
+        r = [at(e1, s1, q) / at(es[ok], p, q) for q in PTS]
+        print(f"\n(a) hardening: run H {h1 / 1000:g} GPa / knockdown prediction  {hdr}\n{'':47s}"
+              + " ".join(fmt(v) for v in r))
+        r2 = [at(e1, s1, q) / at(e3, s3, q) for q in PTS]
+        print(f"{'run H 1 / run H 3':47s}" + " ".join(fmt(v) for v in r2))
+        rows.append(dict(check="hardening", case="H1_G30/prediction", **{f"r{round(100 * q)}": v for q, v in zip(PTS, r)}))
+        rows.append(dict(check="hardening", case="H1_G30/G30", **{f"r{round(100 * q)}": v for q, v in zip(PTS, r2)}))
+    ax.set_title("(a) Bulk hardening, sheet gyroid ρ 0.43")
+
+    # (b) block size
+    ax = axs[0, 1]
+    print(f"\n(b) 2x2x2 block / single cell, same resolution  {hdr}   block peak?")
+    for lab, col in (("G30", "#4a8fdc"), ("P30", "#c2410c")):
+        ec, sm, _ = test[lab]
+        ax.plot(100 * ec, sm, color=col, lw=2.2, alpha=0.45, label=f"test {lab}")
+        if have("R_" + lab) and have("B2_" + lab):
+            er, sr, _ = run("R_" + lab)
+            eb, sb2, _ = run("B2_" + lab)
+            ax.plot(100 * er, sr, color=col, lw=1.4, ls=":", label=f"1 cell {lab}")
+            ax.plot(100 * eb, sb2, color=col, lw=1.6, ls="--", label=f"2x2x2 block {lab}")
+            r = [at(eb, sb2, q) / at(er, sr, q) for q in PTS]
+            d = compare.describe(eb, sb2, False)
+            print(f"{lab:47s}" + " ".join(fmt(v) for v in r)
+                  + (f"   yes, {100 * d['ein_peak']:.1f} % inelastic" if d["peaked"] else "   no"))
+            rows.append(dict(check="block", case=lab, **{f"r{round(100 * q)}": v for q, v in zip(PTS, r)},
+                             peaked=d["peaked"]))
+    ax.set_title("(b) Periodic block vs single cell")
+
+    # (c) fracture
+    print(f"\n(c) fracture: peak (MPa) and strain at peak / collapse, test vs model with bond breaking")
+    print(f"{'case':5s} {'peak test':>9s} {'F':>6s} {'no-F':>6s} | {'e_peak test':>11s} {'F':>6s} | "
+          f"{'collapse test':>13s} {'F':>6s} | {'bonds left':>10s}")
+    cols = {"15": "#9cc3f0", "30": "#4a8fdc", "45": "#0f4a96"}
+    for lab, surf in compare.CASES:
+        ax = axs[1, 0 if surf == "gyroid" else 1]
+        ec, sm, exp = test[lab]
+        c = cols[lab[1:]]
+        ax.plot(100 * ec, sm, color=c, lw=2.2, label=f"test {lab}")
+        if have(lab):
+            e0, s0, _ = run(lab)
+            ax.plot(100 * e0, s0, color=c, lw=1.0, ls=":", label=None)
+        if not have("F_" + lab):
+            continue
+        ef, sf, bf = run("F_" + lab)
+        ax.plot(100 * ef, sf, color=c, lw=1.6, ls="--", label=f"model {lab}, bonds break")
+        d = compare.describe(ef, sf, False)
+        ipk = compare.first_peak(ec, sm)[0]
+        coll = np.where(sm[ipk:] < 0.9 * sm[ipk])[0]
+        e_coll = ec[ipk + coll[0]] if len(coll) else np.nan
+        fp, fc = compare.first_peak(ef, sf)
+        nf = float(np.nanmax(s0)) if have(lab) else np.nan
+        print(f"{lab:5s} {sm[ipk]:9.0f} {sf[fp]:6.0f} {nf:6.0f} | {100 * ec[ipk]:10.1f}% {100 * ef[fp]:5.1f}% | "
+              f"{100 * e_coll:12.1f}% {(100 * ef[fc] if fc is not None else np.nan):5.1f}% | {100 * bf[-1]:9.1f}%"
+              + ("" if "Total wall" in open(os.path.join(runs, "F_" + lab, "log.lammps")).read()
+                 else f"  (run at {100 * ef.max():.1f} %)"))
+        rows.append(dict(check="fracture", case=lab, test_peak=sm[ipk], F_peak=sf[fp], noF_max=nf,
+                         test_e_peak=ec[ipk], F_e_peak=ef[fp], test_e_collapse=e_coll,
+                         F_e_collapse=ef[fc] if fc is not None else np.nan, bonds_left=bf[-1]))
+    axs[1, 0].set_title("(c) Bond breaking, sheet gyroid (dotted: no breaking)")
+    axs[1, 1].set_title("(d) Bond breaking, sheet primitive (dotted: no breaking)")
+    for ax in axs.flat:
+        ax.set(xlabel="specimen strain (%), test corrected for machine compliance", ylabel="stress (MPa)",
+               xlim=(0, 15))
+        ax.set_ylim(bottom=0); ax.grid(color="#e6e6e6"); ax.spines[["top", "right"]].set_visible(False)
+        ax.legend(frameon=False, fontsize=8, loc="lower right")
+    fig.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa (E {a.bulk_E / 1000:g} GPa). "
+             f"Machine compliance {1000 * C:.3f} /GPa. Test: doi:10.17632/hmvg6rhfxj.2.", fontsize=8.5,
+             color="#6b6b6b")
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    fig.savefig(os.path.join(a.workdir, "checks.png"), dpi=130)
+    if rows:
+        keys = list(dict.fromkeys(k for r in rows for k in r))
+        with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=keys); w.writeheader(); w.writerows(rows)
+    print("wrote", os.path.join(a.workdir, "checks.png"))
+
+
+if __name__ == "__main__":
+    main()

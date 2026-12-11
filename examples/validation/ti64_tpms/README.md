@@ -21,6 +21,11 @@ python3 examples/validation/ti64_tpms/prepare.py Data.xlsx Data_.xlsx
 | `A_<G|P|SP><15|30|45>.csv` | Set A: strain (fraction), stress (MPa). G = gyroid, P = Schwarz primitive, SP = Split-P; the number is the design density in %. |
 | `geometry_A.csv` | Set A: design and printed wall thickness (mm) and density for gyroid and primitive. |
 | `B_<AP|HT>_<G|D|P>_<0|30|45>.csv` | Set B: strain (fraction), stress (MPa). G / D / P = gyroid / diamond / primitive; the last number is the build angle in degrees. |
+| `prepare.py` | Rebuilds the CSVs from the two downloaded spreadsheets. |
+| `run_sims.sh`, `compare.py` | Model runs at the printed densities (periodic single cells and the solid) and the comparison with set A: `validation.png`, `validation.csv`. |
+| `hardening_sensitivity.py` | Re-applies flatter bulk curves to the same runs through the knockdown. |
+| `run_checks.sh`, `checks.py` | Follow-up runs (bulk hardening 1 GPa, 2×2×2 blocks, bond breaking) and their analysis: `checks.png`, `checks.csv`. |
+| `run_one.sh` | Runs or resumes one run directory (used by both run scripts). |
 
 ## What `prepare.py` corrects in set A
 

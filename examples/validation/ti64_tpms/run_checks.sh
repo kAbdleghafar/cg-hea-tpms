@@ -10,6 +10,7 @@
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
 #   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
+# Then: python3 examples/validation/ti64_tpms/checks.py WORKDIR
 set -e
 R=$(cd "$(dirname "$0")" && pwd)
 W=$(realpath -m "${1:-ti64_validation}"); MODE=${2:-run}; JOBS=${JOBS:-4}; mkdir -p "$W/runs"
