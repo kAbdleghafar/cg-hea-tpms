@@ -833,6 +833,23 @@ class TestMesoPredict(unittest.TestCase):
             out = os.path.join(d, "pred.csv")
             P.main([os.path.join(d, "lat"), os.path.join(d, "solid"), "--alloy", csv, "--out", out])
             self.assertTrue(os.path.getsize(out) > 100)
+            K2 = P.knockdown(P.curve(os.path.join(d, "lat")), P.curve(os.path.join(d, "solid")))   # arrays too
+            np.testing.assert_allclose(K2[1], K[1])
+
+    def test_tension_mode(self):
+        import meso_tpms as M
+        with tempfile.TemporaryDirectory() as d:
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, periodic=True, break_strain=0.1)
+            M.write(s, os.path.join(d, "t"), 1e-4, 0.1, tension=True)
+            txt = open(os.path.join(d, "t", "in.compress")).read()
+            self.assertIn("deform 1 z erate ${erate} remap", txt)
+            self.assertIn("stress equal -c_pv[3]", txt)
+            self.assertTrue(json.load(open(os.path.join(d, "t", "meso.json")))["tension"])
+            M.write(s, os.path.join(d, "c"), 1e-4, 0.1)
+            self.assertIn("erate -${erate}", open(os.path.join(d, "c", "in.compress")).read())
+            b = M.build("solid", "solid", 1.0, [1, 1, 1], 4)
+            with self.assertRaises(ValueError):
+                M.write(b, os.path.join(d, "b"), 1e-4, 0.1, tension=True)
 
 
 class TestConfig(unittest.TestCase):

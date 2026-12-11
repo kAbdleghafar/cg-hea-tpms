@@ -26,7 +26,10 @@ import numpy as np
 
 
 def curve(src):
-    """(strain, stress) from a run folder (stress_strain.txt) or a two-column CSV/text file."""
+    """(strain, stress) from a run folder (stress_strain.txt), a two-column CSV/text file, or a
+    (strain, stress) pair of arrays."""
+    if isinstance(src, tuple):
+        return np.asarray(src[0], float), np.asarray(src[1], float)
     if os.path.isdir(src):
         d = np.loadtxt(os.path.join(src, "stress_strain.txt"), comments="#", ndmin=2)
         return d[:, 1], d[:, 2]

@@ -242,7 +242,7 @@ def physical(E_s=None, rho_s=None, cell=None):
     return dict(E_s_GPa=E_s, rho_s_gcc=rho_s, cell_m=cell, wave_speed_m_s=c, tau_s=cell / c)
 
 
-def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001):
+def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001, tension=False):
     os.makedirs(out, exist_ok=True)
     pos, types, (b1, b2) = s["pos"], s["types"], s["bonds"]
     if s["periodic"]:
@@ -344,7 +344,25 @@ compute         nb all nbond/atom
 compute         nbt all reduce sum c_nb
 variable        bonds equal c_nbt/2
 """
-    if s["periodic"]:
+    if tension and not s["periodic"]:
+        raise ValueError("--tension needs --periodic")
+    if s["periodic"] and tension:
+        body = f"""
+# ---- infinite lattice: STRETCH z (fix deform), x and y at zero stress (Berendsen) ----
+compute         pv all pressure NULL virial                    # homogenised stress of the cell
+variable        lz0 equal $(lz)
+variable        lx0 equal $(lx)
+variable        ly0 equal $(ly)
+variable        strn  equal (lz-v_lz0)/v_lz0
+variable        stress equal -c_pv[3]                          # sigma_zz: tension positive, units of E_s
+variable        lat   equal 0.5*(lx/v_lx0+ly/v_ly0)-1.0
+fix             int all nve
+fix             mom all momentum 100 linear 1 1 1             # no drift of the whole lattice
+fix             def all deform 1 z erate ${{erate}} remap x
+fix             bar all press/berendsen x 0.0 0.0 2.0 y 0.0 0.0 2.0 couple none modulus {0.5 * s['density']**2:.4g} dilate all
+compute         ke all ke
+"""
+    elif s["periodic"]:
         body = f"""
 # ---- infinite lattice: compress z (fix deform), x and y at zero stress (Berendsen) ----
 compute         pv all pressure NULL virial                    # homogenised stress of the cell
@@ -413,6 +431,8 @@ run             ${{nsteps}}
                 steps=nsteps, quasi_static_number=erate * float(np.ptp(pos[:, 2])), units=units)
     if units:
         meta["erate_per_s"] = erate / units["tau_s"]
+    if tension:
+        meta["tension"] = True
     with open(os.path.join(out, "meso.json"), "w") as f:
         json.dump(meta, f, indent=2, default=float)
     return meta
@@ -482,6 +502,10 @@ def main():
                        help="bond yield strains spread uniformly over mean x (1 +- this), avoids "
                             "simultaneous yielding of identical bonds (0 = all equal)")
         b.add_argument("--break-strain", type=float, default=0.0, help="bond failure strain (0 = elastic)")
+        if name == "build":
+            b.add_argument("--tension", action="store_true",
+                           help="stretch instead of compress (with --periodic; stress and strain tension positive), "
+                                "e.g. to calibrate --break-strain on a periodic solid")
         b.add_argument("--zeta", type=float, default=0.3, help="bond damping, fraction of critical")
         b.add_argument("--E-s", type=float, help="solid Young's modulus, GPa (physical units)")
         b.add_argument("--rho-s", type=float, help="solid density, g/cm3 (physical units)")
@@ -578,7 +602,8 @@ def main():
         except ValueError as e:
             print(f"SKIP {e}")
             continue
-        m = write(s, out, erate, a.strain, a.dump_every, units=units, out_every=a.out_every)
+        m = write(s, out, erate, a.strain, a.dump_every, units=units, out_every=a.out_every,
+                  tension=getattr(a, "tension", False))
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))
