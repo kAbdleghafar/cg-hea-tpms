@@ -133,8 +133,10 @@ def main():
         if not have("F_" + lab):
             continue
         ef, sf, bf = run("F_" + lab)
+        if ef.max() < 0.01:
+            print(f"{lab:5s} running (at {100 * ef.max():.1f} %)")
+            continue
         ax.plot(100 * ef, sf, color=c, lw=1.6, ls="--", label=f"model {lab}, bonds break")
-        d = compare.describe(ef, sf, False)
         ipk = compare.first_peak(ec, sm)[0]
         coll = np.where(sm[ipk:] < 0.9 * sm[ipk])[0]
         e_coll = ec[ipk + coll[0]] if len(coll) else np.nan
