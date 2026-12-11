@@ -593,10 +593,17 @@ unaffected, but new contacts between unbonded particles are not detected. That i
 small and moderate strain; it is not suitable for densification. Plain perfectly plastic runs
 (ν 0.25, no hardening, one bond style) rebuild normally.
 
-`patches/lammps-bpm-hybrid-history.patch` fixes the bug (apply with `patch -p1` in the LAMMPS
-source, then rebuild with the BPM package). With patched LAMMPS:
-- `--rebuild` restores the usual rebuilds. With 18 rebuilds or 2 MPI ranks, an 864-particle
-  plastic solid reproduces the no-rebuild curve to round-off.
+`patches/lammps-bpm-hybrid-history.patch` fixes it, plus two related bugs that appear once bonds
+break with rebuilds on:
+- A broken bond misaligned the overlay's stored rest lengths, and the solid shattered at failure.
+- An error, "Special bond i j not found", for pairs joined by both a plastic and an overlay bond.
+
+Apply it with `patch -p1` in the LAMMPS source, then rebuild with the BPM package. With patched
+LAMMPS:
+- `--rebuild` restores the usual rebuilds:
+  - With 18 rebuilds or 2 MPI ranks, an 864-particle plastic solid reproduces the no-rebuild
+    curve to round-off.
+  - With bond breaking, it reproduces the no-rebuild tension curve exactly, through failure.
 - `--checkpoint 0.01` (periodic runs) writes a restart file every 1 % strain and an
   `in.resume`. After an interruption, `python3 meso_tpms.py resume DIR --lmp /path/to/lmp`
   trims the outputs to the newest restart and continues. A resumed run matches an

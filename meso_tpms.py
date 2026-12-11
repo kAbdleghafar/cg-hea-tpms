@@ -313,7 +313,8 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     # lengths at the first neighbour-list rebuild when BPM bond styles are hybridised (the stress halves):
     # on the first compute the history is indexed by the hybrid sub-list, later by the full bond list.
     # Unpatched, the lists are built once and never rebuilt; rebuild=True (--rebuild) needs LAMMPS with
-    # patches/lammps-bpm-hybrid-history.patch, and is what allows restarts (--checkpoint) and MPI.
+    # patches/lammps-bpm-hybrid-history.patch (which also fixes two bond-breaking bugs that appear with
+    # rebuilds), and is what allows restarts (--checkpoint), MPI and new contacts.
     neigh = ("neigh_modify    once yes        # no rebuilds: BPM bond history + bond_style hybrid "
              "(see meso_tpms.py)" if len(styles) > 1 and not rebuild
              else "neigh_modify    every 1 delay 0 check yes")

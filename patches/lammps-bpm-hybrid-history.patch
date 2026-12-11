@@ -1,18 +1,30 @@
-LAMMPS patch: BPM bond history under bond_style hybrid (against stable_30Sep2026_update1; the bug is also
-in stable_22Jul2025). Apply in the LAMMPS source root with:  patch -p1 < lammps-bpm-hybrid-history.patch
+LAMMPS patch: BPM bonds under bond_style hybrid with neighbour-list rebuilds (against stable_30Sep2026_update1;
+the bugs are also in stable_22Jul2025). Apply in the LAMMPS source root with:
+    patch -p1 < lammps-bpm-hybrid-history.patch
+then rebuild LAMMPS with the BPM package. Three fixes, all seen with hybrid bpm/spring/plastic + bpm/spring
+joining the same particle pairs (meso_tpms.py with --hardening):
 
-Bug: on the first bond compute, BondBPM::pre_compute() rebuilds the history array with
-FixBondHistory::post_neighbor() while bond_style hybrid has swapped neighbor->bondlist to the substyle's
-sub-list, so bondstore is indexed by sub-list position (and nbondlist_orig/bondtype_orig describe the
-sub-list). pre_exchange() and compress/uncompress_history() index bondstore by full-list position, so at
-the first neighbour-list rebuild the stored rest lengths / plastic strains are written back to the wrong
-bonds. With hybrid bpm/spring/plastic + bpm/spring the stress halves at the first rebuild; restarts and
-MPI runs (which rebuild) are wrong in the same way.
+1. History order (fix_bond_history.*, BondBPM::pre_compute). On the first bond compute the history array
+   was filled with FixBondHistory::post_neighbor() while bond_style hybrid had swapped neighbor->bondlist to
+   the substyle's sub-list, so bondstore was indexed by sub-list position; pre_exchange() and
+   compress/uncompress_history() index it by full-list position. At the first neighbour-list rebuild the
+   stored rest lengths / plastic strains went to the wrong bonds (stress halved). New
+   FixBondHistory::post_neighbor_sublist() fills it in sub-list order and scatters it to full-list order.
 
-Fix: FixBondHistory::post_neighbor_sublist() fills bondstore_comp in sub-list order and scatters it to
-bondstore in full-list order (bondtype_orig from the last full post_neighbor); BondBPM::pre_compute()
-calls it under hybrid. Checked: 864-particle plastic solid, 18 rebuilds and 2 MPI ranks reproduce the
-no-rebuild stress-strain curve to round-off (unpatched: 1.28 -> 0.58 GPa at the first rebuild).
+2. Bond history fixes of other substyles (BondBPM::process_broken). The list of BOND_HISTORY fixes whose
+   per-atom history is shifted when a bond is removed was made in init_style(), before substyles
+   initialized later had created theirs. A broken bond then misaligned their history with the atom's bond
+   list, and after the next rebuild bonds read other bonds' rest lengths (the solid shattered at failure).
+   The list is now made when a bond breaks.
+
+3. Pairs joined by several bonds (FixUpdateSpecialBonds). A pair stays in the special (excluded) list while
+   any of its bonds is intact; removing a pair already removed is no longer an error ("Special bond i j
+   not found"); the neighbour list's special bits are cleared only once no bond joins the pair.
+
+Checked on periodic Ti-6Al-4V solids (864 particles): with 18 rebuilds or 2 MPI ranks, compression
+reproduces the no-rebuild curve to round-off; tension with bond breaking (break strain 0.125) reproduces
+the no-rebuild curve exactly through failure at 10 % strain to 15 %. Unpatched: stress 1.28 -> 0.58 GPa
+at the first rebuild; with breaking, an error or a shattered solid at failure.
 
 --- a/src/fix_bond_history.h
 +++ b/src/fix_bond_history.h
@@ -92,7 +104,20 @@ no-rebuild stress-strain curve to round-off (unpatched: 1.28 -> 0.58 GPa at the 
 +}
 --- a/src/BPM/bond_bpm.cpp
 +++ b/src/BPM/bond_bpm.cpp
-@@ -541,8 +541,12 @@
+@@ -453,6 +453,12 @@
+   // Manually search and remove from atom arrays
+   // need to remove in case special bonds arrays rebuilt
+ 
++  // list the bond history fixes now: under bond_style hybrid, a substyle initialized before
++  //   another BPM substyle created its history fix would otherwise not shift that fix's
++  //   per-atom history, misaligning it with the atom's bond list at the next reneighbor
++  histories = modify->get_fix_by_style("BOND_HISTORY");
++  n_histories = histories.size();
++
+   int m, n;
+   tagint *tag = atom->tag;
+   tagint **bond_atom = atom->bond_atom;
+@@ -541,8 +547,12 @@
      // Calculate substyle-specific bond history data  and save to atom arrays
      store_data();
  
@@ -107,3 +132,92 @@ no-rebuild stress-strain curve to round-off (unpatched: 1.28 -> 0.58 GPa at the 
    }
  
    if (hybrid_flag) fix_bond_history->compress_history();
+--- a/src/BPM/fix_update_special_bonds.cpp
++++ b/src/BPM/fix_update_special_bonds.cpp
+@@ -79,6 +79,18 @@
+ }
+ 
+ /* ----------------------------------------------------------------------
++  true if owned atom k still has an intact bond to atom tagk (broken bonds
++  are already removed from the atom's bond arrays by BondBPM::process_broken)
++------------------------------------------------------------------------- */
++
++static bool bonded(Atom *atom, int k, tagint tagk)
++{
++  for (int b = 0; b < atom->num_bond[k]; b++)
++    if (atom->bond_atom[k][b] == tagk && atom->bond_type[k][b] > 0) return true;
++  return false;
++}
++
++/* ----------------------------------------------------------------------
+   Update special bond list and atom bond arrays, empty broken/created lists
+ ------------------------------------------------------------------------- */
+ 
+@@ -92,6 +104,10 @@
+   int **nspecial = atom->nspecial;
+   tagint **special = atom->special;
+ 
++  // a pair can be joined by several bonds (e.g. two BPM substyles under bond_style hybrid):
++  // it stays special while any of them is intact, and may have been removed already
++  auto still_bonded = [this](int k, tagint tagk) { return bonded(atom, k, tagk); };
++
+   for (auto const &it : broken_pairs) {
+     tagi = it.first;
+     tagj = it.second;
+@@ -102,26 +118,28 @@
+     // remove i from special bond list for atom j and vice versa
+     // ignore n2, n3 since 1-3, 1-4 special factors required to be 1.0
+     // assume ghosts don't need special information
+-    if (i < nlocal) {
++    if (i >= 0 && i < nlocal && !still_bonded(i, tagj)) {
+       slist = special[i];
+       n1 = nspecial[i][0];
+       for (m = 0; m < n1; m++)
+         if (slist[m] == tagj) break;
+-      if (m == n1) error->one(FLERR, "Special bond {} {} not found", tagi, tagj);
+-      for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
+-      nspecial[i][0]--;
+-      nspecial[i][1] = nspecial[i][2] = nspecial[i][0];
++      if (m < n1) {    // else already removed: a pair with several bonds that all broke
++        for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
++        nspecial[i][0]--;
++        nspecial[i][1] = nspecial[i][2] = nspecial[i][0];
++      }
+     }
+ 
+-    if (j < nlocal) {
++    if (j >= 0 && j < nlocal && !still_bonded(j, tagi)) {
+       slist = special[j];
+       n1 = nspecial[j][0];
+       for (m = 0; m < n1; m++)
+         if (slist[m] == tagi) break;
+-      if (m == n1) error->one(FLERR, "Special bond {} {} not found", tagi, tagj);
+-      for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
+-      nspecial[j][0]--;
+-      nspecial[j][1] = nspecial[j][2] = nspecial[j][0];
++      if (m < n1) {    // else already removed: a pair with several bonds that all broke
++        for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
++        nspecial[j][0]--;
++        nspecial[j][1] = nspecial[j][2] = nspecial[j][0];
++      }
+     }
+   }
+ 
+@@ -195,7 +213,7 @@
+       i2 = atom->map(tag2);
+ 
+       // Loop through atoms of owned atoms i j
+-      if (i1 < nlocal) {
++      if (i1 >= 0 && i1 < nlocal && !bonded(atom, i1, tag2)) {
+         jlist = firstneigh[i1];
+         jnum = numneigh[i1];
+         for (jj = 0; jj < jnum; jj++) {
+@@ -205,7 +223,7 @@
+         }
+       }
+ 
+-      if (i2 < nlocal) {
++      if (i2 >= 0 && i2 < nlocal && !bonded(atom, i2, tag1)) {
+         jlist = firstneigh[i2];
+         jnum = numneigh[i2];
+         for (jj = 0; jj < jnum; jj++) {
