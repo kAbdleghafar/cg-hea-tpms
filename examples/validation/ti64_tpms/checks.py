@@ -11,6 +11,8 @@ periodic single cells keep hardening?
     cells can buckle or shear in a block, not in one periodic cell.
 (c) Fracture: the six lattices with bond breaking (F_*, break strain from meso_fracture_calibrate.sh)
     against the tests and the runs without breaking.
+(e) The same with bulk hardening 1 GPa (F1_*), and (g) finite 3x3x3 blocks with free sides (FB_*) against
+    periodic cells with the same settings (F1R_*): checks_h1.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
 """
@@ -118,37 +120,42 @@ def main():
     ax.set_title("(b) Periodic block vs single cell")
 
     # (c) fracture
-    print(f"\n(c) fracture: peak (MPa) and strain at peak / collapse, test vs model with bond breaking")
-    print(f"{'case':5s} {'peak test':>9s} {'F':>6s} {'no-F':>6s} | {'e_peak test':>11s} {'F':>6s} | "
-          f"{'collapse test':>13s} {'F':>6s} | {'bonds left':>10s}")
     cols = {"15": "#9cc3f0", "30": "#4a8fdc", "45": "#0f4a96"}
-    for lab, surf in compare.CASES:
-        ax = axs[1, 0 if surf == "gyroid" else 1]
-        ec, sm, exp = test[lab]
-        c = cols[lab[1:]]
-        ax.plot(100 * ec, sm, color=c, lw=2.2, label=f"test {lab}")
-        if have(lab):
-            e0, s0, _ = run(lab)
-            ax.plot(100 * e0, s0, color=c, lw=1.0, ls=":", label=None)
-        if not have("F_" + lab):
-            continue
-        ef, sf, bf = run("F_" + lab)
-        if ef.max() < 0.01:
-            print(f"{lab:5s} running (at {100 * ef.max():.1f} %)")
-            continue
-        ax.plot(100 * ef, sf, color=c, lw=1.6, ls="--", label=f"model {lab}, bonds break")
-        ipk = compare.first_peak(ec, sm)[0]
-        coll = np.where(sm[ipk:] < 0.9 * sm[ipk])[0]
-        e_coll = ec[ipk + coll[0]] if len(coll) else np.nan
-        fp, fc = compare.first_peak(ef, sf)
-        nf = float(np.nanmax(s0)) if have(lab) else np.nan
-        print(f"{lab:5s} {sm[ipk]:9.0f} {sf[fp]:6.0f} {nf:6.0f} | {100 * ec[ipk]:10.1f}% {100 * ef[fp]:5.1f}% | "
-              f"{100 * e_coll:12.1f}% {(100 * ef[fc] if fc is not None else np.nan):5.1f}% | {100 * bf[-1]:9.1f}%"
-              + ("" if "Total wall" in open(os.path.join(runs, "F_" + lab, "log.lammps")).read()
-                 else f"  (run at {100 * ef.max():.1f} %)"))
-        rows.append(dict(check="fracture", case=lab, test_peak=sm[ipk], F_peak=sf[fp], noF_max=nf,
-                         test_e_peak=ec[ipk], F_e_peak=ef[fp], test_e_collapse=e_coll,
-                         F_e_collapse=ef[fc] if fc is not None else np.nan, bonds_left=bf[-1]))
+
+    def fracture(prefix, pair, what):
+        print(f"\n{what}: peak (MPa) and strain at peak / collapse, test vs model with bond breaking")
+        print(f"{'case':5s} {'peak test':>9s} {'F':>6s} {'no-F':>6s} | {'e_peak test':>11s} {'F':>6s} | "
+              f"{'collapse test':>13s} {'F':>6s} | {'bonds left':>10s}")
+        for lab, surf in compare.CASES:
+            ax = pair[0 if surf == "gyroid" else 1]
+            ec, sm, exp = test[lab]
+            c = cols[lab[1:]]
+            ax.plot(100 * ec, sm, color=c, lw=2.2, label=f"test {lab}")
+            if have(lab):
+                e0, s0, _ = run(lab)
+                ax.plot(100 * e0, s0, color=c, lw=1.0, ls=":", label=None)
+            if not have(prefix + lab):
+                continue
+            ef, sf, bf = run(prefix + lab)
+            if ef.max() < 0.01:
+                print(f"{lab:5s} running (at {100 * ef.max():.1f} %)")
+                continue
+            ax.plot(100 * ef, sf, color=c, lw=1.6, ls="--", label=f"model {lab}, bonds break")
+            ipk = compare.first_peak(ec, sm)[0]
+            coll = np.where(sm[ipk:] < 0.9 * sm[ipk])[0]
+            e_coll = ec[ipk + coll[0]] if len(coll) else np.nan
+            fp, fc = compare.first_peak(ef, sf)
+            nf = float(np.nanmax(s0)) if have(lab) else np.nan
+            log = os.path.join(runs, prefix + lab, "log.lammps")
+            done = os.path.exists(log) and "Total wall" in open(log).read()
+            print(f"{lab:5s} {sm[ipk]:9.0f} {sf[fp]:6.0f} {nf:6.0f} | {100 * ec[ipk]:10.1f}% {100 * ef[fp]:5.1f}% | "
+                  f"{100 * e_coll:12.1f}% {(100 * ef[fc] if fc is not None else np.nan):5.1f}% | {100 * bf[-1]:9.1f}%"
+                  + ("" if done else f"  (run at {100 * ef.max():.1f} %)"))
+            rows.append(dict(check="fracture" + prefix.rstrip("_"), case=lab, test_peak=sm[ipk], F_peak=sf[fp],
+                             noF_max=nf, test_e_peak=ec[ipk], F_e_peak=ef[fp], test_e_collapse=e_coll,
+                             F_e_collapse=ef[fc] if fc is not None else np.nan, bonds_left=bf[-1]))
+
+    fracture("F_", axs[1], f"(c) fracture, bulk hardening {H_run / 1000:g} GPa")
     axs[1, 0].set_title("(c) Bond breaking, sheet gyroid (dotted: no breaking)")
     axs[1, 1].set_title("(d) Bond breaking, sheet primitive (dotted: no breaking)")
     for ax in axs.flat:
@@ -161,6 +168,42 @@ def main():
              color="#6b6b6b")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(os.path.join(a.workdir, "checks.png"), dpi=130)
+    style = lambda ax: (ax.set(xlabel="specimen strain (%), test corrected for machine compliance",
+                               ylabel="stress (MPa)", xlim=(0, 15)), ax.set_ylim(bottom=0),
+                        ax.grid(color="#e6e6e6"), ax.spines[["top", "right"]].set_visible(False),
+                        ax.legend(frameon=False, fontsize=8, loc="lower right"))
+    if any(have(p + lab) for p in ("F1_", "FB_") for lab, _ in compare.CASES):
+        fig2, ax2 = plt.subplots(1, 3, figsize=(18, 5.2))
+        fracture("F1_", ax2[:2], "(e) fracture, bulk hardening 1 GPa (G15 not run)")
+        ax2[0].set_title("(e) Bond breaking, hardening 1 GPa, sheet gyroid (dotted: no breaking, 3 GPa)")
+        ax2[1].set_title("(f) Bond breaking, hardening 1 GPa, sheet primitive")
+        print(f"\n(g) finite 3x3x3 block / periodic cell, hardening 1 GPa, bonds break  {hdr}   peak / collapse")
+        ax = ax2[2]
+        for lab, col in (("G30", "#4a8fdc"), ("P30", "#c2410c")):
+            ec, sm, _ = test[lab]
+            ax.plot(100 * ec, sm, color=col, lw=2.2, alpha=0.45, label=f"test {lab}")
+            if not (have("F1R_" + lab) and have("FB_" + lab)):
+                continue
+            er, sr, _ = run("F1R_" + lab)
+            eb, sb2, bb = run("FB_" + lab)
+            ax.plot(100 * er, sr, color=col, lw=1.4, ls=":", label=f"periodic cell {lab}")
+            ax.plot(100 * eb, sb2, color=col, lw=1.6, ls="--", label=f"finite block {lab}")
+            r = [at(eb, sb2, q) / at(er, sr, q) for q in PTS]
+            fp, fc = compare.first_peak(eb, sb2)
+            print(f"{lab:47s}" + " ".join(fmt(v) for v in r) + f"   {100 * eb[fp]:.1f} % / "
+                  + (f"{100 * eb[fc]:.1f} %" if fc is not None else "-") + f"  (block at {100 * eb.max():.1f} %)")
+            rows.append(dict(check="finite", case=lab, **{f"r{round(100 * q)}": v for q, v in zip(PTS, r)},
+                             F_peak=sb2[fp], F_e_peak=eb[fp], F_e_collapse=eb[fc] if fc is not None else np.nan,
+                             bonds_left=bb[-1]))
+        ax.set_title("(g) Finite 3×3×3 block vs periodic cell (res 10, 1 GPa, bonds break)")
+        for x in ax2:
+            style(x)
+        fig2.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa. Finite blocks: free sides, "
+                  "bonded grips; strain from the grip displacement, stress = force / block footprint.",
+                  fontsize=8.5, color="#6b6b6b")
+        fig2.tight_layout(rect=(0, 0.04, 1, 1))
+        fig2.savefig(os.path.join(a.workdir, "checks_h1.png"), dpi=130)
+        print("wrote", os.path.join(a.workdir, "checks_h1.png"))
     if rows:
         keys = list(dict.fromkeys(k for r in rows for k in r))
         with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:
