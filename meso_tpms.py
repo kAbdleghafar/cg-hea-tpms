@@ -31,7 +31,7 @@ Model
                  with LAMMPS patched by patches/lammps-bpm-hybrid-history.patch.
     --rebuild, --checkpoint  usual neighbour-list rebuilds (contacts, MPI; patched LAMMPS), and
                  restart files every given strain with in.resume: `meso_tpms.py resume DIR`
-                 continues an interrupted periodic run (serial lmp).
+                 continues an interrupted run (serial lmp).
     --break-strain  brittle bond failure.
     --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
                  --thickness-offset, --roughness, --porosity and --powder, printing defects on any
@@ -355,8 +355,6 @@ variable        bonds equal c_nbt/2
 """
     if tension and not s["periodic"]:
         raise ValueError("--tension needs --periodic")
-    if checkpoint > 0 and not s["periodic"]:
-        raise ValueError("--checkpoint needs --periodic")
     if checkpoint > 0 and not rebuild:
         raise ValueError("--checkpoint needs --rebuild (patched LAMMPS): restart files lose the BPM bond "
                          "history of runs without neighbour-list rebuilds")
@@ -393,6 +391,10 @@ fix             bar all press/berendsen x 0.0 0.0 2.0 y 0.0 0.0 2.0 couple none 
 compute         ke all ke
 """
     else:
+        # start-up values that in.resume must not recompute from the deformed state
+        ckvars = ("".join(f'print           "variable {v} equal ${{{v}}}" {"file" if k == 0 else "append"} resume.vars '
+                          'screen no\n' for k, v in enumerate(("Lg", "zM1", "zM2", "rxy0", "d0f")))
+                  if checkpoint > 0 else "")
         body = f"""
 # ---- block: bottom grip fixed, top grip moves down, sides free ----
 group           gripB type 2
@@ -421,7 +423,7 @@ velocity        mobile ramp vz 0.0 -${{vpush}} z ${{zB}} ${{zT}} sum yes     # n
 
 variable        d0    equal xcm(gripT,z)-xcm(gripB,z)
 variable        d0f   equal ${{d0}}
-variable        strn  equal (v_d0f-(xcm(gripT,z)-xcm(gripB,z)))/v_Lg
+{ckvars}variable        strn  equal (v_d0f-(xcm(gripT,z)-xcm(gripB,z)))/v_Lg
 compute         fT gripT reduce sum fz
 compute         fB gripB reduce sum fz
 variable        force equal 0.5*(c_fT-c_fB)
@@ -447,7 +449,7 @@ run             ${{nsteps}}
         f.write(head + body + tail)
     if checkpoint > 0:
         with open(os.path.join(out, "in.resume"), "w") as f:
-            f.write(resume_input(head + body + tail, s["cells"], tension))
+            f.write(resume_input(head + body + tail, s["cells"], tension, s["periodic"]))
     meta = {k: v for k, v in s.items() if k not in ("pos", "types", "bonds")}
     meta.update(n_particles=len(pos), n_bonds=len(b1) + len(b2), erate=erate, strain=strain,
                 steps=nsteps, quasi_static_number=erate * float(np.ptp(pos[:, 2])), units=units)
@@ -464,15 +466,26 @@ run             ${{nsteps}}
     return meta
 
 
-def resume_input(txt, cells, tension):
-    """in.resume: continue a periodic run from its newest checkpoint (restart.<step>). Bonds, their stored
-    rest lengths (BPM bond history), velocities and styles come from the restart file; bond coefficients
-    are given again (restart files miss those of bpm/spring under bond_style hybrid); the original box is
-    written in; fix deform keeps the original engineering strain rate; output is appended."""
+def resume_input(txt, cells, tension, periodic=True):
+    """in.resume: continue a run from its newest checkpoint (restart.<step>). Bonds, their stored rest
+    lengths (BPM bond history), velocities, groups and styles come from the restart file; bond coefficients
+    are given again (restart files miss those of bpm/spring under bond_style hybrid); output is appended.
+    Periodic: the original box is written in, and fix deform keeps the original engineering strain rate.
+    Finite block: the grip gap, band and reference values come from resume.vars, written by in.compress;
+    the top grip keeps moving at its original speed."""
     keep, skip = [], ("units", "dimension", "boundary", "atom_style", "special_bonds", "bond_style",
                       "pair_style", "pair_coeff", "timestep", "restart")
+    once = ("zB", "zT", "Lg", "H", "zM1", "zM2", "rxy0", "d0", "d0f")      # finite block: from resume.vars
     for line in txt.splitlines():
         w = line.split()
+        # groups (the mid-height band included) come with the restart file, as defined at the start
+        if not periodic and w and (w[0] in ("print", "velocity", "region", "group") or w[:3] == ["run", "0", "post"]
+                                   or (w[0] == "variable" and len(w) > 1 and w[1] in once)):
+            continue
+        if not periodic and w[:2] == ["variable", "A0"]:
+            keep.append(line)
+            keep.append("include         resume.vars                            # start-up values of in.compress")
+            continue
         if w and w[0] == "read_data":
             line = "read_restart    restart.*                              # newest checkpoint"
         elif w and w[0] in skip:
@@ -621,8 +634,8 @@ def main():
         b.add_argument("--break-strain", type=float, default=0.0, help="bond failure strain (0 = elastic)")
         if name == "build":
             b.add_argument("--checkpoint", type=float, default=0.0,
-                           help="with --periodic: write a restart file every this much strain (e.g. 0.005) "
-                                "and in.resume; after an interruption run lmp -in in.resume")
+                           help="write a restart file every this much strain (e.g. 0.01) and in.resume (needs "
+                                "--rebuild); after an interruption: meso_tpms.py resume DIR")
             b.add_argument("--rebuild", action="store_true",
                            help="rebuild neighbour lists as usual; needs LAMMPS patched with "
                                 "patches/lammps-bpm-hybrid-history.patch when the hardening overlay is on "

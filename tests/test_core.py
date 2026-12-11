@@ -875,6 +875,16 @@ class TestMesoPredict(unittest.TestCase):
             with open(os.path.join(d, "r", "tpms.dump"), "w") as f:
                 for st in (0, 200, 400):
                     f.write(f"ITEM: TIMESTEP\n{st}\nITEM: NUMBER OF ATOMS\n1\nITEM: ATOMS id\n1\n")
+            # finite block: start-up values go through resume.vars; groups come with the restart
+            fb = M.build("primitive", "sheet", 0.4, [1, 1, 1], 4, yield_strain=0.01, hardening=0.03)
+            M.write(fb, os.path.join(d, "f"), 1e-3, 0.04, checkpoint=0.01, rebuild=True)
+            fin = open(os.path.join(d, "f", "in.compress")).read()
+            fres = open(os.path.join(d, "f", "in.resume")).read()
+            self.assertIn('print           "variable Lg equal ${Lg}" file resume.vars', fin)
+            self.assertIn("include         resume.vars", fres)
+            for gone in ("velocity", "run             0 post no", "region", "group", "variable        Lg"):
+                self.assertNotIn(gone, fres)
+            self.assertLess(fres.index("include         resume.vars"), fres.index("variable        vpush"))
             M.trim_outputs(os.path.join(d, "r"), 200)
             rows = [l for l in open(os.path.join(d, "r", "stress_strain.txt")) if not l.startswith("#")]
             self.assertEqual([r.split()[0] for r in rows], ["0", "100"])

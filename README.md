@@ -669,7 +669,7 @@ LAMMPS:
   - With 18 rebuilds or 2 MPI ranks, an 864-particle plastic solid reproduces the no-rebuild
     curve to round-off.
   - With bond breaking, it reproduces the no-rebuild tension curve exactly, through failure.
-- `--checkpoint 0.01` (periodic runs) writes a restart file every 1 % strain and an
+- `--checkpoint 0.01` (periodic runs and finite blocks) writes a restart file every 1 % strain and an
   `in.resume`. After an interruption, `python3 meso_tpms.py resume DIR --lmp /path/to/lmp`
   trims the outputs to the newest restart and continues. A resumed run matches an
   uninterrupted one to 0.03 %.
