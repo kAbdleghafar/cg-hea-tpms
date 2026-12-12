@@ -653,6 +653,47 @@ with `checks.py` and `hardening_sensitivity.py`.
 
    ![Tension-only breaking](examples/validation/ti64_tpms/figures/checks_tension_only.png)
 
+7. **No single break strain fits both gyroids; tension-only breaking does not help the primitives.**
+   - G30 and G45 cells at res 10, tension only, hardening 1 GPa, at ε_c 0.15 and 0.20
+     (`E15R_*`, `E20R_*`), and P30 and P45 at res 14 with tension-only breaking (`T1_P30`, `T1_P45`):
+
+     | | Peak (MPa) | At peak | Below 90 % | Below 70 % | Bonds left at 15 % |
+     |---|---|---|---|---|---|
+     | G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | |
+     | G30, ε_c 0.125 | 254 | 6.0 % | 8.4 % | 10.4 % | 92.4 % |
+     | G30, ε_c 0.15 | 258 | 7.0 % | 10.3 % | 12.5 % | 94.8 % |
+     | G30, ε_c 0.20 | 264 | 9.5 % | 13.9 % | > 15 % | 99.1 % |
+     | G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | |
+     | G45, ε_c 0.125 | 436 | 5.2 % | 7.4 % | 9.8 % | 90.4 % |
+     | G45, ε_c 0.15 | 442 | 6.2 % | 9.0 % | 11.5 % | 93.1 % |
+     | G45, ε_c 0.20 | 449 | 8.0 % | 13.0 % | > 15 % | 97.6 % |
+     | P30 test | 221 | 5.3 % | 9.1 % | 10.5 % | |
+     | P30, both ways | 238 | 6.1 % | 8.5 % | 12.8 % | 86.0 % |
+     | P30, tension only | 241 | 6.9 % | 10.7 % | 11.8 % | 94.6 % |
+     | P45 test (ends at 6.7 %) | 400 | 5.6 % | not reached | not reached | |
+     | P45, both ways | 452 | 7.8 % | 11.4 % | 13.4 % | 64.3 % |
+     | P45, tension only | 457 | 6.3 % | 9.4 % | 11.2 % | 93.1 % |
+
+   - The break strain moves the collapse, not the peak: from ε_c 0.125 to 0.20 the peak rises
+     3–4 %, the collapse moves 4–6 % strain later.
+   - Interpolated on the 90 % drop, G30 fits ε_c ≈ 0.13 and G45 fits ε_c ≈ 0.19. At 0.19, G30
+     would collapse at about 13 % strain against 8.9 % in the test. So the break strain alone does
+     not explain the early G45 collapse.
+   - ε_c 0.19 also means an elongation of about 15–16 % in the tension bar (half peak at 9.9 %,
+     12.1 % and 16.4 % for ε_c 0.125, 0.15 and 0.20), more than LPBF Ti-6Al-4V usually reaches.
+   - The thick G45 wall would need to stretch further before cracking than the thin G30 wall.
+     A real size effect in bending would, if anything, favour the thinner wall. The next suspect
+     is the printed G45 geometry (wall shape and defects, from µCT).
+   - Primitives: tension-only breaking is no better overall. P30 now collapses 1.6 % strain late
+     at the 90 % drop (0.6 % early before) and 1.3 % late at the 70 % drop (2.3 % late before).
+     After collapse the tension-only P30 carries only about 15 MPa against the test's 105 MPa:
+     broken pieces meet through frictionless contact (`pair_style bpm/spring`), so a cracked
+     layer slides freely. P45 collapses at 9.4 % instead of 11.4 %; the test stops at 6.7 %,
+     so neither can be checked.
+   - Figure: `figures/checks_break_strain.png`.
+
+   ![Break strain](examples/validation/ti64_tpms/figures/checks_break_strain.png)
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
@@ -661,7 +702,8 @@ with `checks.py` and `hardening_sensitivity.py`.
   calibrated to the alloy's elongation.
 - Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
   layer collapse) but collapses early. The periodic cell matches the G30 and P30 collapse
-  (G30 with `--break-tension-only`); the denser G45 cell still collapses early.
+  (G30 with `--break-tension-only`); the denser G45 cell still collapses early, and no single
+  break strain fits both G30 and G45.
 - Thin LPBF walls need their real, load-bearing thickness (`--thickness-offset`, a µCT scan),
   not the weighed density.
 
