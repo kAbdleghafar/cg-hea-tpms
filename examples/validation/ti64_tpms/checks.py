@@ -22,6 +22,8 @@ periodic single cells keep hardening?
 (m) Geometry and friction, gyroid cells at res 10, tension only: walls at the measured printed thickness (W_)
     and Coulomb friction 0.5 between broken pieces (FR_) against T1R_; (n) P30 at res 14 with friction (FR_P30)
     against T1_P30 and F1_P30: checks_geometry_friction.png.
+(o) Cell-to-cell density scatter: 2x2x2 periodic blocks at res 10, tension only (SC9_, SC9S2_, SC18_G45;
+    SC10_G30) against the uniform block T2_G45 and the cells T1R_: checks_scatter.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
 """
@@ -366,6 +368,43 @@ def main():
         fig5.tight_layout(rect=(0, 0.04, 1, 1))
         fig5.savefig(os.path.join(a.workdir, "checks_geometry_friction.png"), dpi=130)
         print("wrote", os.path.join(a.workdir, "checks_geometry_friction.png"))
+    if any(have(p) for p in ("SC9_G45", "SC9S2_G45", "SC18_G45", "SC10_G30")):
+        print("\n(o) 2x2x2 periodic blocks, res 10, tension only: cell-to-cell density scatter")
+        print(f"{'case':5s} {'':34s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}")
+        fig6, ax6 = plt.subplots(1, 2, figsize=(13, 5.2))
+        sets = (("G30", ax6[0], (("T1R_", "single cell, uniform", ":"), ("SC10_", "2x2x2, scatter 0.10", "-"))),
+                ("G45", ax6[1], (("T1R_", "single cell, uniform", ":"), ("T2_", "2x2x2, uniform", "-."),
+                                 ("SC9_", "2x2x2, scatter 0.09", "-"), ("SC9S2_", "2x2x2, scatter 0.09, seed 2", "--"),
+                                 ("SC18_", "2x2x2, scatter 0.18", (0, (5, 1, 1, 1))))))
+        for lab, ax, variants in sets:
+            c = cols[lab[1:]]
+            e, s_ = test[lab][:2]
+            ax.plot(100 * e, s_, color=c, lw=2.4, alpha=0.4, label=f"test {lab}")
+            pk, ep, e90, e70 = drops(e, s_)
+            print(f"{lab:5s} {'test':34s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}%")
+            for pre, name, ls in variants:
+                if not have(pre + lab):
+                    continue
+                e, s_, bf = run(pre + lab)
+                if e.max() < 0.01:
+                    continue
+                ax.plot(100 * e, s_, color=c, lw=1.4, ls=ls, label=f"{lab} {name}")
+                pk, ep, e90, e70 = drops(e, s_)
+                print(f"{lab:5s} {name:34s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
+                      f"{100 * bf[-1]:9.1f}%" + ("" if e.max() > 0.149 else f"  (run at {100 * e.max():.1f} %)"))
+                rows.append(dict(check="density_scatter", case=f"{pre}{lab}", peak=pk, e_peak=ep, e_90=e90,
+                                 e_70=e70, bonds_left=bf[-1]))
+            ax.set_title(f"({'o' if lab == 'G30' else 'p'}) {lab}: cell-to-cell density scatter, res 10")
+            style(ax)
+            ax.set_ylim(0, 620)
+            ax.legend(frameon=False, fontsize=8, loc="upper right", ncol=2)
+        fig6.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa, bulk hardening 1 GPa, break "
+                  "strain 0.125, tension only. Scatter: local density x (1 + s h), h a smooth random field "
+                  "(correlation 0.5 cell); s 0.09-0.10 matches the measured wall-thickness spread.",
+                  fontsize=8.5, color="#6b6b6b")
+        fig6.tight_layout(rect=(0, 0.04, 1, 1))
+        fig6.savefig(os.path.join(a.workdir, "checks_scatter.png"), dpi=130)
+        print("wrote", os.path.join(a.workdir, "checks_scatter.png"))
     if rows:
         keys = list(dict.fromkeys(k for r in rows for k in r))
         with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:

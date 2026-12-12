@@ -131,7 +131,7 @@ def nu_coefficients(nu):
 def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=20, grip=0.6,
           break_strain=0.0, zeta=0.3, periodic=False, offset=(0.0, 0.0, 0.0), nu=0.25,
           yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5, voxels=None, defects=None,
-          break_tension_only=False):
+          break_tension_only=False, density_scatter=0.0, scatter_length=0.5, scatter_seed=0):
     """Particles, bonds and grips of one specimen. Returns a dict (see write()).
     voxels: dict(img=[x, y, z] array, voxel_size=cell units, threshold=None|value, path=str) takes
     the solid from an image (a µCT scan) instead of the TPMS equation; `cells` is then ignored and
@@ -145,7 +145,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         raise ValueError("--hardening needs a yield strain or yield stress")
     import meso_geometry as mg
     a = 1.0 / res                                   # FCC cubic cell (cell edge = 1)
-    vinfo = None
+    vinfo = sinfo = None
     if voxels is not None:
         if periodic:
             raise ValueError("a scanned specimen is not periodic: drop --periodic")
@@ -166,6 +166,9 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         ph = phase
         level = core.level_for_density(f, ph, density)
         keep = core.solid_mask(f, ph, level)
+        if density_scatter > 0:
+            keep, sinfo = scatter_mask(f, ph, pos, cells, density, density_scatter, scatter_length,
+                                       scatter_seed, periodic)
     dinfo = None
     if defects and ph != "solid":
         dfx = dict(defects)
@@ -236,7 +239,48 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
                 periodic=periodic, offset=list(map(float, offset)),
                 surface=surface, phase=ph, level=level, density_target=density,
                 density=len(pos) * m / np.prod(cells), removed=int((~big).sum()), res=res,
-                grips=(int((types == 2).sum()), int((types == 3).sum())), voxels=vinfo, defects=dinfo)
+                grips=(int((types == 2).sum()), int((types == 3).sum())), voxels=vinfo, defects=dinfo,
+                density_scatter=sinfo)
+
+
+def scatter_mask(f, phase, pos, cells, density, sd, length, seed=0, periodic=False):
+    """Solid mask with a smoothly varying local density rho0 (1 + sd h(x)): h is a Gaussian random field
+    (unit rms, Gaussian kernel sigma = length, cell units; periodic for a periodic box), and each site is
+    thresholded at the TPMS level of its local density. A global shift keeps the mean density at rho0.
+    Unlike --roughness (a lattice distance estimate, all-or-nothing below one site spacing), this works
+    for wall-thickness changes much smaller than the site spacing. Returns (mask, info with the
+    per-cell densities)."""
+    from scipy.ndimage import gaussian_filter, map_coordinates
+    g = np.sort(np.abs(f) if phase == "sheet" else f)
+    ext = np.asarray(cells, float)
+    n = np.maximum(4, np.round(ext / min(length / 3, 0.1)).astype(int))    # grid spacing ext / n
+    sp = ext / n
+    rng = np.random.default_rng(seed)
+    if periodic:                    # grid points at 0 .. (n-1) sp, period exactly ext
+        grid = gaussian_filter(rng.standard_normal(n), length / sp, mode="wrap")
+        h = map_coordinates(grid, (pos / sp).T, order=1, mode="grid-wrap")
+    else:
+        grid = gaussian_filter(rng.standard_normal(n + 1), length / sp, mode="reflect")
+        h = map_coordinates(grid, (pos / sp).T, order=1, mode="nearest")
+    h = (h - h.mean()) / (h.std() or 1.0)                           # unit rms, zero mean over the sites
+    q = lambda rho: g[np.clip(np.round(np.clip(rho, 0, 1) * (len(g) - 1)).astype(int), 0, len(g) - 1)]
+    val = np.abs(f) if phase == "sheet" else f
+    target = int(round(density * len(f)))
+    lo, hi = -0.5, 0.5                                             # shift of the local density
+    for _ in range(60):
+        c = 0.5 * (lo + hi)
+        n = int((val <= q(density * (1 + sd * h) + c)).sum())
+        lo, hi = (c, hi) if n < target else (lo, c)
+    keep = val <= q(density * (1 + sd * h) + 0.5 * (lo + hi))
+    ci = np.floor(pos[keep]).astype(int)
+    nc = np.asarray(np.ceil(cells - 1e-9), int)
+    per = np.bincount(np.ravel_multi_index(ci.T, nc, mode="clip"), minlength=int(np.prod(nc)))
+    alls = np.bincount(np.ravel_multi_index(np.floor(pos).astype(int).T, nc, mode="clip"), minlength=int(np.prod(nc)))
+    rho_cell = per / np.maximum(alls, 1)
+    info = dict(sd=sd, length=length, seed=seed, cell_density_mean=float(rho_cell.mean()),
+                cell_density_sd=float(rho_cell.std()), cell_density_min=float(rho_cell.min()),
+                cell_density_max=float(rho_cell.max()))
+    return keep, info
 
 
 def yield_strain_for(sigma_y, nu=0.25, hardening=0.0):
@@ -709,6 +753,11 @@ def main():
         d.add_argument("--powder-radius", type=float, default=17.5, help="powder particle radius, µm (17.5)")
         d.add_argument("--powder-radius-sd", type=float, default=0.0, help="powder radius standard deviation, µm")
         d.add_argument("--seed", type=int, default=0, help="random seed of the defects")
+        d.add_argument("--density-scatter", type=float, default=0.0,
+                       help="TPMS only: local density varies smoothly as density x (1 + this x h), h a unit-rms "
+                            "Gaussian random field (e.g. 0.09 for a 9 %% wall-thickness spread); uses --seed")
+        d.add_argument("--scatter-length", type=float, default=0.5,
+                       help="correlation length of --density-scatter, TPMS cells (Gaussian sigma, 0.5)")
         b.add_argument("--out", required=True)
     vz = sub.add_parser("voxelize", help="write a designed TPMS as a voxel image (test the µCT import)")
     vz.add_argument("--surface", default="gyroid", choices=SURFACES)
@@ -783,6 +832,8 @@ def main():
         try:
             s = build(surf, ph, dens, cells, a.res, break_strain=a.break_strain, zeta=a.zeta,
                       break_tension_only=a.break_tension_only,
+                      density_scatter=getattr(a, "density_scatter", 0.0), scatter_length=getattr(a, "scatter_length", 0.5),
+                      scatter_seed=getattr(a, "seed", 0),
                       periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys, hardening=H,
                       yield_scatter=a.yield_scatter, voxels=voxels, defects=defects)
         except ValueError as e:
@@ -798,6 +849,11 @@ def main():
             v = m["voxels"]
             print(f"    scan {v['shape']} voxels, {v['voxel_size'] * cell_um:g} µm, threshold {v['threshold']:.4g}; "
                   f"extent {' x '.join(f'{c:.3f}' for c in m['cells'])} cells")
+        if m.get("density_scatter"):
+            d = m["density_scatter"]
+            print(f"    density scatter {d['sd']:g} (length {d['length']:g} cells): per-cell density "
+                  f"{d['cell_density_mean']:.3f} +- {d['cell_density_sd']:.3f} ({d['cell_density_min']:.3f}-"
+                  f"{d['cell_density_max']:.3f})")
         if m.get("defects"):
             d = m["defects"]
             print(f"    defects: sites {d['sites_design']:,} -> surface {d['sites_after_surface']:,} -> "

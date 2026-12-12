@@ -495,6 +495,7 @@ python3 meso_tpms.py build --surface gyroid --density 0.3 --cells 2 --res 30 \
 | `--roughness` | A random surface height, given as the rms value and a correlation length. Both offsets act through a lattice estimate of the signed distance to the surface. |
 | `--porosity` | Spherical internal pores, up to a set fraction of the solid. |
 | `--powder` | Powder spheres sunk 30 % into the outside of the wall, up to a set added mass fraction. |
+| `--density-scatter`, `--scatter-length` | TPMS only: the local density varies smoothly as ρ (1 + s·h), with h a unit-rms random field of the given correlation length (cells, default 0.5). Each site is thresholded at the TPMS level of its local density, so it works for wall changes far below one site spacing; the mean density is kept. Uses `--seed`. |
 
 **Checks:**
 - A designed gyroid (ρ 0.3), written as a 20 µm image with blur and grey noise and read back,
@@ -510,6 +511,11 @@ python3 meso_tpms.py build --surface gyroid --density 0.3 --cells 2 --res 30 \
 - Defects are never applied to a fully solid reference, so `E*/E_solid` compares a defective
   lattice with the defect-free alloy.
 - Pieces left disconnected by pores or roughness are removed, as for any geometry.
+- `--thickness-offset` and `--roughness` act in whole sites: below about half a site spacing they do
+  nothing, and just above it they remove a whole layer. On a 2 mm G45 cell at `--res 10` (141 µm
+  spacing), a roughness of 16 µm changed no site and 32 µm cut the density from 0.59 to 0.46. For
+  wall-thickness spreads of a few percent, use `--density-scatter`: s 0.09 with length 0.5 gives
+  per-cell densities 0.589 ± 0.039 on a 2×2×2 block.
 - These options make the geometry. They haven't yet been validated against compression tests of
   printed parts.
 

@@ -892,6 +892,23 @@ class TestMesoPredict(unittest.TestCase):
             M.write(s, os.path.join(d, "n"), 1e-3, 0.04, rebuild=True)
             self.assertIn("pair_style      bpm/spring", open(os.path.join(d, "n", "in.compress")).read())
 
+    def test_density_scatter(self):
+        import meso_tpms as M
+        kw = dict(periodic=True)
+        u = M.build("gyroid", "sheet", 0.45, [2, 2, 2], 8, **kw)
+        for L in (0.5, 1.0, 3.0):                      # long lengths: the field's mean must not swamp it
+            s = M.build("gyroid", "sheet", 0.45, [2, 2, 2], 8, density_scatter=0.1, scatter_length=L,
+                        scatter_seed=1, **kw)
+            d = s["density_scatter"]
+            self.assertAlmostEqual(s["density"], u["density"], delta=0.002)         # mean density kept
+            self.assertAlmostEqual(d["cell_density_mean"], 0.45, delta=0.003)
+            self.assertGreater(d["cell_density_sd"], 0.005)
+            self.assertLess(d["cell_density_sd"], 0.1 * 0.45 * 1.2)                 # per-cell <= pointwise
+        self.assertIsNone(u["density_scatter"])
+        a = M.build("gyroid", "sheet", 0.45, [2, 2, 2], 8, density_scatter=0.1, scatter_seed=1, **kw)
+        b = M.build("gyroid", "sheet", 0.45, [2, 2, 2], 8, density_scatter=0.1, scatter_seed=2, **kw)
+        self.assertNotEqual(a["density_scatter"]["cell_density_sd"], b["density_scatter"]["cell_density_sd"])
+
     def test_rebuild_checkpoint_resume(self):
         import meso_tpms as M
         with tempfile.TemporaryDirectory() as d:

@@ -24,6 +24,9 @@
 #                    thickness (lower density than weighed): do thinner walls collapse later?
 #   FR_G30, FR_G45, FR_P30  as T1R_G30, T1R_G45 and T1_P30 with Coulomb friction 0.5 between broken pieces
 #                    (--friction; patched LAMMPS built with the GRANULAR package)
+#   SC9_G45, SC9S2_G45, SC18_G45, SC10_G30  2x2x2 periodic blocks at res RES_B, tension only, with a smooth
+#                    cell-to-cell density scatter (--density-scatter 0.09 / 0.18 for G45, two seeds at 0.09;
+#                    0.10 for G30): do cells that fail one after another spread the collapse?
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
 #   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
@@ -88,10 +91,16 @@ if [ "${BUILD_H1F:-1}" = 1 ]; then
     b FR_G30 gyroid 0.4262 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only --friction 0.5
     b FR_G45 gyroid 0.5894 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only --friction 0.5
     b FR_P30 primitive 0.3924 14 1 --hardening 1.0 --break-strain $EB --break-tension-only --friction 0.5
+    # cell-to-cell density scatter (--density-scatter, measured wall SD: G45 9 %, G30 10 %), 2x2x2 periodic
+    SC="--hardening 1.0 --break-strain $EB --break-tension-only --scatter-length 0.5"
+    b SC9_G45 gyroid 0.5894 $RB 2 $SC --density-scatter 0.09 --seed 1
+    b SC9S2_G45 gyroid 0.5894 $RB 2 $SC --density-scatter 0.09 --seed 2
+    b SC18_G45 gyroid 0.5894 $RB 2 $SC --density-scatter 0.18 --seed 1
+    b SC10_G30 gyroid 0.4262 $RB 2 $SC --density-scatter 0.10 --seed 1
   fi
 fi
 [ "$MODE" = build ] && exit 0
 cd "$W/runs"                                            # serial lmp per run, largest first
-for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_* T2_* E*R_* W_* FR_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
+for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_* T2_* E*R_* W_* FR_* SC*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
  | sort -rn | awk '{print $2}' \
  | xargs -r -P "$JOBS" -I{} bash "$R/run_one.sh" {}
