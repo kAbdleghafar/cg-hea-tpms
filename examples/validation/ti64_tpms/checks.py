@@ -17,6 +17,8 @@ periodic single cells keep hardening?
     TB_G30 with its periodic reference T1R_G30, against the tests and the runs where compressed bonds break
     too (F1_*, FB_G30, F1R_G30): checks_tension_only.png. (j) G45 tension only: the periodic cell at res 14
     and 10 (T1_G45, T1R_G45) against a 2x2x2 periodic block (T2_G45).
+(k) Break strain: G30 and G45 cells at res 10, tension only, break strain 0.125 / 0.15 / 0.20 (T1R_, E15R_,
+    E20R_); (l) the primitives P30 and P45 with tension-only breaking (T1_) against F1_: checks_break_strain.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
 """
@@ -276,6 +278,46 @@ def main():
         fig3.tight_layout(rect=(0, 0.04, 1, 1))
         fig3.savefig(os.path.join(a.workdir, "checks_tension_only.png"), dpi=130)
         print("wrote", os.path.join(a.workdir, "checks_tension_only.png"))
+    if any(have(p + lab) for p in ("E15R_", "E20R_", "T1_") for lab in ("G30", "G45", "P30", "P45")):
+        print("\n(k) break strain, tension only, res 10 cells; (l) primitives, both ways vs tension only (res 14)")
+        print(f"{'case':5s} {'':26s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}")
+        fig4, ax4 = plt.subplots(1, 2, figsize=(13, 5.2))
+        sets = ((("G30", "G45"), ax4[0], (("T1R_", "break strain 0.125", "-."), ("E15R_", "break strain 0.15", "--"),
+                                          ("E20R_", "break strain 0.20", "-"))),
+                (("P30", "P45"), ax4[1], (("F1_", "compressed bonds break", "--"), ("T1_", "tension only", "-"))))
+        for labs, ax, variants in sets:
+            for lab in labs:
+                c = cols[lab[1:]]
+                e, s_ = test[lab][:2]
+                ax.plot(100 * e, s_, color=c, lw=2.4, alpha=0.4, label=f"test {lab}")
+                pk, ep, e90, e70 = drops(e, s_)
+                print(f"{lab:5s} {'test':26s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}%")
+                for pre, name, ls in variants:
+                    if not have(pre + lab):
+                        continue
+                    e, s_, bf = run(pre + lab)
+                    if e.max() < 0.01:
+                        continue
+                    ax.plot(100 * e, s_, color=c, lw=1.5, ls=ls, label=f"{lab} {name}")
+                    pk, ep, e90, e70 = drops(e, s_)
+                    print(f"{lab:5s} {name:26s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
+                          f"{100 * bf[-1]:9.1f}%" + ("" if e.max() > 0.149 else f"  (run at {100 * e.max():.1f} %)"))
+                    rows.append(dict(check="break_strain", case=f"{pre}{lab}", peak=pk, e_peak=ep, e_90=e90,
+                                     e_70=e70, bonds_left=bf[-1]))
+        ax4[0].set_title("(k) Gyroid cells, tension only, res 10: break strain")
+        ax4[1].set_title("(l) Primitive cells, res 14: compressed bonds break too vs tension only")
+        for x in ax4:
+            style(x)
+        ax4[0].set_ylim(0, 620)
+        ax4[0].legend(frameon=False, fontsize=8, loc="upper right", ncol=2)
+        ax4[1].set_ylim(0, 620)
+        ax4[1].legend(frameon=False, fontsize=8, loc="upper right", ncol=2)
+        fig4.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa, bulk hardening 1 GPa. "
+                  "Break strain 0.125: calibrated to the 10 % elongation of LPBF Ti-6Al-4V in uniform tension.",
+                  fontsize=8.5, color="#6b6b6b")
+        fig4.tight_layout(rect=(0, 0.04, 1, 1))
+        fig4.savefig(os.path.join(a.workdir, "checks_break_strain.png"), dpi=130)
+        print("wrote", os.path.join(a.workdir, "checks_break_strain.png"))
     if rows:
         keys = list(dict.fromkeys(k for r in rows for k in r))
         with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:
