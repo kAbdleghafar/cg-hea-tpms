@@ -15,6 +15,8 @@
 #                    BUILD_H1F=0 skips the F1, FB and F1R runs (they need patched LAMMPS: --rebuild)
 #   T1_G30, T1_G45, T1R_G30, TB_G30  as F1_G30, F1_G45, F1R_G30 and FB_G30, but only stretched bonds break
 #                    (--break-tension-only; LAMMPS otherwise breaks compressed bonds too). BUILD_T=0 skips them
+#   T1R_G45, T2_G45  G45 tension-only, periodic single cell and 2x2x2 block at res RES_B: does the single
+#                    cell collapse early because it repeats one shear band in every cell?
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
 #   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
@@ -63,10 +65,12 @@ if [ "${BUILD_H1F:-1}" = 1 ]; then
     b T1_G45 gyroid 0.5894 14 1 --hardening 1.0 --break-strain $EB --break-tension-only
     b T1R_G30 gyroid 0.4262 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only
     fb TB_G30 gyroid 0.4262 --break-tension-only
+    b T1R_G45 gyroid 0.5894 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only
+    b T2_G45 gyroid 0.5894 $RB 2 --hardening 1.0 --break-strain $EB --break-tension-only
   fi
 fi
 [ "$MODE" = build ] && exit 0
 cd "$W/runs"                                            # serial lmp per run, largest first
-for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
+for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_* T2_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
  | sort -rn | awk '{print $2}' \
  | xargs -r -P "$JOBS" -I{} bash "$R/run_one.sh" {}

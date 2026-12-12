@@ -15,7 +15,8 @@ periodic single cells keep hardening?
     periodic cells with the same settings (F1R_*): checks_h1.png.
 (h) Tension-only breaking (--break-tension-only, patched LAMMPS): gyroid cells T1_* and the finite block
     TB_G30 with its periodic reference T1R_G30, against the tests and the runs where compressed bonds break
-    too (F1_*, FB_G30, F1R_G30): checks_tension_only.png.
+    too (F1_*, FB_G30, F1R_G30): checks_tension_only.png. (j) G45 tension only: the periodic cell at res 14
+    and 10 (T1_G45, T1R_G45) against a 2x2x2 periodic block (T2_G45).
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
 """
@@ -234,10 +235,14 @@ def main():
     if any(have(p + "G30") for p in ("T1_", "TB_")):
         print("\n(h) tension-only breaking: peak (MPa) and strain at peak / below 90 % / below 70 % of the peak")
         print(f"{'case':5s} {'':26s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}")
-        fig3, ax3 = plt.subplots(1, 2, figsize=(13, 5.2))
+        g45 = any(have(p + "G45") for p in ("T1R_", "T2_"))
+        fig3, ax3 = plt.subplots(1, 3 if g45 else 2, figsize=(19.5 if g45 else 13, 5.2))
         sets = (("G30", "G45"), ax3[0], (("F1_", "compressed bonds break", "--"), ("T1_", "tension only", "-"))), \
                (("G30",), ax3[1], (("F1R_", "periodic, both", ":"), ("T1R_", "periodic, tension only", "-."),
                                    ("FB_", "finite block, both", "--"), ("TB_", "finite block, tension only", "-")))
+        if g45:
+            sets += ((("G45",), ax3[2], (("T1_", "cell, res 14", "--"), ("T1R_", "cell, res 10", "-."),
+                                         ("T2_", "2×2×2 periodic block, res 10", "-"))),)
         for labs, ax, variants in sets:
             for lab in labs:
                 c = cols[lab[1:]]
@@ -259,6 +264,8 @@ def main():
                                      e_70=e70, bonds_left=bf[-1]))
         ax3[0].set_title("(h) Gyroid cells, hardening 1 GPa: compressed bonds break too vs tension only")
         ax3[1].set_title("(i) G30: finite 3×3×3 block and periodic cell (res 10)")
+        if g45:
+            ax3[2].set_title("(j) G45, tension only: periodic cell vs 2×2×2 periodic block")
         for x in ax3:
             style(x)
         ax3[0].set_ylim(0, 620)
