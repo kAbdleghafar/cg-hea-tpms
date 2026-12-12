@@ -694,6 +694,43 @@ with `checks.py` and `hardening_sensitivity.py`.
 
    ![Break strain](examples/validation/ti64_tpms/figures/checks_break_strain.png)
 
+8. **Printed wall thickness and friction do not explain the G45 collapse either.**
+   - G30 and G45 cells at res 10, tension only, ε_c 0.125, with walls at the measured printed
+     thickness (`W_*`: 0.234 and 0.351 mm, densities 0.328 and 0.475 instead of the weighed 0.426
+     and 0.589), and with Coulomb friction 0.5 between broken pieces (`FR_*`, `--friction`); P30
+     at res 14 with friction (`FR_P30`):
+
+     | | Peak (MPa) | At peak | Below 90 % | Below 70 % | Stress at 14–15 % |
+     |---|---|---|---|---|---|
+     | G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | 160 |
+     | G30, weighed density | 254 | 6.0 % | 8.4 % | 10.4 % | 120 |
+     | G30, measured wall (ρ 0.328) | 150 | 6.0 % | 7.3 % | 11.0 % | 81 |
+     | G30, friction 0.5 | 254 | 6.0 % | 8.4 % | 10.3 % | 117 |
+     | G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | 296 |
+     | G45, weighed density | 436 | 5.2 % | 7.4 % | 9.8 % | 196 |
+     | G45, measured wall (ρ 0.475) | 277 | 6.0 % | 9.0 % | 10.1 % | 124 |
+     | G45, friction 0.5 | 436 | 5.2 % | 7.4 % | 9.8 % | 191 |
+     | P30 test | 221 | 5.3 % | 9.1 % | 10.5 % | 103 |
+     | P30, tension only | 241 | 6.9 % | 10.7 % | 11.8 % | 14 |
+     | P30, tension only, friction 0.5 | 241 | 6.9 % | 10.7 % | 11.8 % | 15 |
+
+   - **Walls at the measured printed thickness are far too weak.** G30 peaks at 150 MPa and G45 at
+     277 against 243 and 425: the material that makes the weighed density exceed the measured wall
+     carries load. The thinner G45 wall drops below 90 % later (9.0 % vs 7.4 %) but below 70 % at
+     about the same strain (10.1 %), still 4 % strain before the test.
+   - **Friction changes nothing that matters.** The curves are identical until bonds break and then
+     differ by a few MPa. At 15 % strain, contacts between unbonded particles carry only 3.5–8 % of
+     the axial stress, with or without friction: the cracks open rather than press shut, so friction
+     has little to act on. The P30 post-collapse level stays at about 15 MPa against the test's 103.
+   - **So the G45 early collapse survives every check so far:** a larger periodic block, a higher
+     break strain (short of an unrealistic one), tension-only breaking, friction, and thinner walls.
+     What remains untested: cell-to-cell variation in a finite cube (in a real 5-cell cube the cells
+     do not all fail at once, which spreads the collapse), and a failure strain that depends on the
+     stress state (triaxiality) instead of one bond strain.
+   - Figure: `figures/checks_geometry_friction.png`.
+
+   ![Geometry and friction](examples/validation/ti64_tpms/figures/checks_geometry_friction.png)
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
@@ -702,8 +739,8 @@ with `checks.py` and `hardening_sensitivity.py`.
   calibrated to the alloy's elongation.
 - Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
   layer collapse) but collapses early. The periodic cell matches the G30 and P30 collapse
-  (G30 with `--break-tension-only`); the denser G45 cell still collapses early, and no single
-  break strain fits both G30 and G45.
+  (G30 with `--break-tension-only`); the denser G45 cell still collapses early, and neither the
+  break strain, friction nor the printed wall thickness fixes it.
 - Thin LPBF walls need their real, load-bearing thickness (`--thickness-offset`, a µCT scan),
   not the weighed density.
 

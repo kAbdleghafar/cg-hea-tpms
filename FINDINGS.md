@@ -20,8 +20,9 @@ commands that produce them; figures and data are in `examples/meso_results/` and
 - **Collapse strain is indicative only.** With only stretched bonds breaking, the G30 cell
   collapses at the test's strain. The thick-walled G45 still collapses 5–6 % strain early, and
   a 2×2×2 block collapses the same way, so the single periodic cell is not the cause. No single
-  break strain fits both gyroids (G30 wants ≈ 0.13, G45 ≈ 0.19), so the break strain is not the
-  cause either; the printed G45 geometry is the next suspect.
+  break strain fits both gyroids (G30 wants ≈ 0.13, G45 ≈ 0.19), and neither friction between
+  broken pieces nor the measured (thinner) printed wall fixes it. Untested: cell-to-cell variation
+  in a finite cube, and a stress-state-dependent failure strain.
 - **Five LAMMPS bugs were found and patched** (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
 
@@ -226,7 +227,41 @@ Tension bar (res 6, tension only, 1 GPa), strain where it falls to half its peak
   cracked layer slides freely. P45 collapses at 9.4 % (11.4 % both ways); the test stops at 6.7 %,
   so neither can be checked.
 
-### 5.7 What this means for predictions
+### 5.7 Printed wall thickness and friction
+
+G30 and G45 cells at res 10, tension only, ε_c 0.125: walls at the measured printed thickness
+(densities 0.328 and 0.475 instead of the weighed 0.426 and 0.589) and Coulomb friction 0.5
+between broken pieces (`--friction`, new); P30 at res 14 with friction.
+
+| | Peak (MPa) | At peak | Below 90 % | Below 70 % | Stress at 14–15 % |
+|---|---|---|---|---|---|
+| G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | 160 |
+| G30, weighed density | 254 | 6.0 % | 8.4 % | 10.4 % | 120 |
+| G30, measured wall (ρ 0.328) | 150 | 6.0 % | 7.3 % | 11.0 % | 81 |
+| G30, friction 0.5 | 254 | 6.0 % | 8.4 % | 10.3 % | 117 |
+| G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | 296 |
+| G45, weighed density | 436 | 5.2 % | 7.4 % | 9.8 % | 196 |
+| G45, measured wall (ρ 0.475) | 277 | 6.0 % | 9.0 % | 10.1 % | 124 |
+| G45, friction 0.5 | 436 | 5.2 % | 7.4 % | 9.8 % | 191 |
+| P30 test | 221 | 5.3 % | 9.1 % | 10.5 % | 103 |
+| P30, tension only | 241 | 6.9 % | 10.7 % | 11.8 % | 14 |
+| P30, tension only, friction 0.5 | 241 | 6.9 % | 10.7 % | 11.8 % | 15 |
+
+- **Walls at the measured printed thickness are far too weak.** G30 peaks at 150 MPa and G45 at 277
+  against 243 and 425: the material that makes the weighed density exceed the measured wall carries
+  load. The thinner G45 wall drops below 90 % later (9.0 % vs 7.4 %) but below 70 % at about the
+  same strain (10.1 %), still 4 % strain before the test.
+- **Friction changes nothing that matters.** The curves are identical until bonds break and then
+  differ by a few MPa. At 15 % strain, contacts between unbonded particles carry only 3.5–8 % of the
+  axial stress, with or without friction: the cracks open rather than press shut, so friction has
+  little to act on. The P30 post-collapse level stays at about 15 MPa against the test's 103.
+- **So the G45 early collapse survives every check so far:** a larger periodic block, a higher break
+  strain (short of an unrealistic one), tension-only breaking, friction, and thinner walls. What
+  remains untested: cell-to-cell variation in a finite cube (in a real 5-cell cube the cells do not
+  all fail at once, which spreads the collapse), and a failure strain that depends on the stress
+  state (triaxiality) instead of one bond strain.
+
+### 5.8 What this means for predictions
 
 | Quantity | Status |
 |---|---|
@@ -234,7 +269,7 @@ Tension bar (res 6, tension only, 1 GPa), strain where it falls to half its peak
 | Yield | About 10–25 % conservative |
 | Plateau | Needs the real bulk hardening of the printed material |
 | Peak stress | Within about 10 % with hardening near 1 GPa and a calibrated `--break-strain` |
-| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early; no single break strain fits G30 and G45 |
+| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early; no break strain, friction or printed wall thickness fixes G45 |
 | Thin LPBF walls | Need their real load-bearing thickness (`--thickness-offset`, µCT), not the weighed density |
 
 ## 6. LAMMPS bugs found and patched
@@ -264,12 +299,17 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 
 ## 7. Open questions and next steps
 
-- **G45 early collapse.** A uniform break strain is ruled out as the cause (section 5.6). Next: the printed G45
-  geometry. A µCT scan of a G45 specimen through `meso_geometry.py`, or failing that, a wall
-  thickness spread (printed wall SD 0.032 mm) and surface notches, would show whether real walls
-  delay the collapse.
-- **Post-collapse contact.** Broken pieces slide without friction; a frictional contact
-  (e.g. `pair_style granular`) would let cracked layers keep carrying load, as in the tests.
+- **G45 early collapse.** Ruled out: periodic block size, break strain, friction, measured wall
+  thickness (sections 5.5–5.7). The measured wall scatter (SD 0.032 mm) is below one particle
+  spacing even at res 20, so it cannot be modelled directly. Still open: (1) cell-to-cell variation
+  in a finite cube, e.g. a 5×5×5 block with a per-cell density spread, at a cost of hours to days in
+  serial; (2) a failure strain that depends on stress triaxiality, which the bond model cannot
+  express without a new bond style; (3) a µCT scan of a G45 specimen, if one becomes available.
+- **Post-collapse level.** Cracks open rather than close: contacts carry under 10 % of the stress
+  at 15 %, so friction (`--friction`, now available) does not restore the tests' residual load.
+- **Resume spread.** With bond breaking, a resumed run departs from an uninterrupted one once
+  bonds start to break (up to 19 % of the peak after collapse at res 6). Post-collapse curves are
+  one sample from a spread; repeat runs that differ only by round-off would measure it.
 - **Finite blocks.** A 5×5×5 block, closer to the test cubes, with platens and friction instead
   of bonded grips, would show how much of the early collapse is block size.
 - **Thin walls (G15, P15).** Rebuild with `--thickness-offset` or a µCT scan for the real
