@@ -21,8 +21,9 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   collapses at the test's strain. The thick-walled G45 still collapses 5–6 % strain early, and
   a 2×2×2 block collapses the same way, so the single periodic cell is not the cause. No single
   break strain fits both gyroids (G30 wants ≈ 0.13, G45 ≈ 0.19), and neither friction between
-  broken pieces nor the measured (thinner) printed wall fixes it. Untested: cell-to-cell variation
-  in a finite cube, and a stress-state-dependent failure strain.
+  broken pieces, the measured (thinner) printed wall, nor cell-to-cell density variation fixes it;
+  density variation makes the collapse earlier. Still running: a finite 5×5×5 cube. Untested: a
+  stress-state-dependent failure strain.
 - **Five LAMMPS bugs were found and patched** (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
 
@@ -261,7 +262,33 @@ between broken pieces (`--friction`, new); P30 at res 14 with friction.
   all fail at once, which spreads the collapse), and a failure strain that depends on the stress
   state (triaxiality) instead of one bond strain.
 
-### 5.8 What this means for predictions
+### 5.8 Cell-to-cell density variation
+
+2×2×2 periodic blocks, res 10, tension only, ε_c 0.125, `--density-scatter` (smooth random
+field, correlation length 0.5 cell; per-cell density spread ±6–8 % at 0.09–0.10, about ±13 % at
+0.18; mean density unchanged):
+
+| Case | Peak (MPa) | At peak | Below 90 % | Below 70 % | Bonds left at 15 % |
+|---|---|---|---|---|---|
+| G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | |
+| G30 single cell, uniform | 254 | 6.0 % | 8.4 % | 10.4 % | 92.4 % |
+| G30 2×2×2, scatter 0.10 | 241 | 5.3 % | 7.4 % | 8.8 % | 93.6 % |
+| G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | |
+| G45 2×2×2, uniform | 437 | 5.3 % | 7.5 % | 9.7 % | 90.6 % |
+| G45 2×2×2, scatter 0.09 | 427 | 4.7 % | 6.6 % | 8.0 % | 94.0 % |
+| G45 2×2×2, scatter 0.09, seed 2 | 431 | 4.9 % | 6.8 % | 8.4 % | 93.7 % |
+| G45 2×2×2, scatter 0.18 | 420 | 4.1 % | 5.9 % | 7.5 % | 93.6 % |
+
+- **Scatter brings the collapse forward.** The G45 70 % drop moves 1.3–1.7 % strain earlier at
+  scatter 0.09 (two seeds agree) and 2.2 % earlier at 0.18; the peak falls only 1–4 %. G30 moves
+  the same way, away from its test.
+- **Damage is more localised.** Fewer bonds break (94 % left against 90.6 %), yet the block
+  collapses sooner: failure concentrates where the walls are weakest.
+- **So the answer to "does cell-to-cell variation spread the collapse?" is no**, at least in a
+  periodic block: the weakest region sets the collapse. A finite 5×5×5 cube, uniform and with
+  scatter 0.09, is running (stage 2) to check whether free sides and grips change this.
+
+### 5.9 What this means for predictions
 
 | Quantity | Status |
 |---|---|
@@ -269,7 +296,7 @@ between broken pieces (`--friction`, new); P30 at res 14 with friction.
 | Yield | About 10–25 % conservative |
 | Plateau | Needs the real bulk hardening of the printed material |
 | Peak stress | Within about 10 % with hardening near 1 GPa and a calibrated `--break-strain` |
-| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early; no break strain, friction or printed wall thickness fixes G45 |
+| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early; no break strain, friction, printed wall thickness or cell-to-cell density variation fixes G45 |
 | Thin LPBF walls | Need their real load-bearing thickness (`--thickness-offset`, µCT), not the weighed density |
 
 ## 6. LAMMPS bugs found and patched
@@ -300,18 +327,18 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 ## 7. Open questions and next steps
 
 - **G45 early collapse.** Ruled out: periodic block size, break strain, friction, measured wall
-  thickness (sections 5.5–5.7). The measured wall scatter (SD 0.032 mm) is below one particle
-  spacing even at res 20, so it cannot be modelled directly. Still open: (1) cell-to-cell variation
-  in a finite cube, e.g. a 5×5×5 block with a per-cell density spread, at a cost of hours to days in
-  serial; (2) a failure strain that depends on stress triaxiality, which the bond model cannot
+  thickness, and cell-to-cell density variation in a periodic block, which makes it worse
+  (sections 5.5–5.8). The measured wall scatter (SD 0.032 mm) is below one particle spacing even
+  at res 20, so `--density-scatter` models it as a smooth density field. Still open: (1) a finite
+  5×5×5 cube, uniform and with scatter, now running (about a day); (2) a failure strain that depends on stress triaxiality, which the bond model cannot
   express without a new bond style; (3) a µCT scan of a G45 specimen, if one becomes available.
 - **Post-collapse level.** Cracks open rather than close: contacts carry under 10 % of the stress
   at 15 %, so friction (`--friction`, now available) does not restore the tests' residual load.
 - **Resume spread.** With bond breaking, a resumed run departs from an uninterrupted one once
   bonds start to break (up to 19 % of the peak after collapse at res 6). Post-collapse curves are
   one sample from a spread; repeat runs that differ only by round-off would measure it.
-- **Finite blocks.** A 5×5×5 block, closer to the test cubes, with platens and friction instead
-  of bonded grips, would show how much of the early collapse is block size.
+- **Finite blocks.** A 5×5×5 G45 block (bonded grips, uniform and with density scatter 0.09) is
+  running; it will show how much of the early collapse is block size.
 - **Thin walls (G15, P15).** Rebuild with `--thickness-offset` or a µCT scan for the real
   load-bearing wall.
 - **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,

@@ -741,6 +741,36 @@ with `checks.py` and `hardening_sensitivity.py`.
 
    ![Geometry and friction](examples/validation/ti64_tpms/figures/checks_geometry_friction.png)
 
+9. **Cell-to-cell density variation makes the collapse earlier, not later.**
+   - 2×2×2 periodic blocks at res 10, tension only, ε_c 0.125, with `--density-scatter`: the local
+     density varies smoothly (correlation length half a cell), so each cell has its own density.
+     Scatter 0.09–0.10 gives a per-cell spread of about ±6–8 %, similar to the measured wall
+     spread; 0.18 doubles it. Mean density is unchanged.
+
+     | | Peak (MPa) | At peak | Below 90 % | Below 70 % | Bonds left at 15 % |
+     |---|---|---|---|---|---|
+     | G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | |
+     | G30 single cell, uniform | 254 | 6.0 % | 8.4 % | 10.4 % | 92.4 % |
+     | G30 2×2×2, scatter 0.10 | 241 | 5.3 % | 7.4 % | 8.8 % | 93.6 % |
+     | G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | |
+     | G45 single cell, uniform | 436 | 5.2 % | 7.4 % | 9.8 % | 90.4 % |
+     | G45 2×2×2, uniform | 437 | 5.3 % | 7.5 % | 9.7 % | 90.6 % |
+     | G45 2×2×2, scatter 0.09 | 427 | 4.7 % | 6.6 % | 8.0 % | 94.0 % |
+     | G45 2×2×2, scatter 0.09, seed 2 | 431 | 4.9 % | 6.8 % | 8.4 % | 93.7 % |
+     | G45 2×2×2, scatter 0.18 | 420 | 4.1 % | 5.9 % | 7.5 % | 93.6 % |
+
+   - **The collapse comes earlier, and more so with more scatter.** The G45 drop below 70 % moves
+     from 9.7 % (uniform) to 8.0–8.4 % (scatter 0.09, two seeds) and 7.5 % (0.18). The peak falls by
+     only 1–4 %. G30 moves the same way (70 % drop 10.4 → 8.8 %), away from its test.
+   - **Damage is more localised.** Fewer bonds break overall (94 % left against 90.6 % uniform),
+     yet the block collapses sooner: failure concentrates where the walls are weakest.
+   - **So cell-to-cell variation does not spread the collapse** in a periodic block: the weakest
+     region decides. Whether this holds in a finite 5×5×5 cube is being run (uniform and scatter
+     0.09); there, a band must cross the whole cube and the grips constrain it.
+   - Figure: `figures/checks_scatter.png`.
+
+   ![Density scatter](examples/validation/ti64_tpms/figures/checks_scatter.png)
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
@@ -750,7 +780,7 @@ with `checks.py` and `hardening_sensitivity.py`.
 - Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
   layer collapse) but collapses early. The periodic cell matches the G30 and P30 collapse
   (G30 with `--break-tension-only`); the denser G45 cell still collapses early, and neither the
-  break strain, friction nor the printed wall thickness fixes it.
+  break strain, friction, the printed wall thickness nor cell-to-cell density variation fixes it.
 - Thin LPBF walls need their real, load-bearing thickness (`--thickness-offset`, a µCT scan),
   not the weighed density.
 
