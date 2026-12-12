@@ -151,7 +151,7 @@ Bonded grips, no periodic boundaries, res 10, against periodic cells at the same
 
 - The blocks fail the way printed lattices do: the gyroid along a diagonal shear band, the
   primitive in a flat band through the middle row that collapses layer by layer
-  (`figures/fracture_FB_G30.mp4`, `fracture_FB_P30.mp4`).
+  (`figures/fracture_FB_G30_ovito.mp4`, `fracture_FB_P30_ovito.mp4`, rendered with OVITO).
 - The free sides lower the peak by 6–8 % and bring the collapse forward. The test cubes, about 5
   gyroid or 3.5–4 primitive cells across, sit between block and cell.
 

@@ -29,6 +29,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
 | `meso_geometry.py`, `docs/tutorial_scans_defects.md` | Mesoscale geometry from a voxel image (µCT scan) and defect generators (wall-thickness error, surface roughness, pores, stuck powder), with a tutorial |
 | `examples/meso_animate.py`, `docs/tutorial_mesoscale_animation.md` | Animation of a mesoscale run (particles coloured by local shear strain, live stress-strain curve) and a step-by-step tutorial |
+| `examples/meso_render_ovito.py` | The same animation rendered by OVITO (ray-traced spheres, ambient occlusion, OVITO's atomic strain and legend) |
 | `examples/meso_predict.py` | A new alloy's lattice stress-strain curve from one reference lattice + solid run and the alloy's bulk curve (no new simulation) |
 | `examples/meso_proof.sh`, `examples/meso_proof_analyze.py`, `docs/tutorial_scaling_database.md` | Scaling proof test: does a lattice's stress-strain curve scale with its solid's yield and Poisson ratio? |
 | `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
@@ -280,7 +281,9 @@ slower rate, including laboratory tests.
 coloured by local von Mises shear strain, with the stress–strain curve alongside. Build with
 `--dump-every 0.0025` for a frame every 0.25 % strain. For fracture runs (`--break-strain`),
 `--cracks` tints particles violet by the share of bonds they lost and shows the broken share;
-`--stress-scale` gives MPa per E_s for runs without units in meso.json. Step-by-step:
+`--stress-scale` gives MPa per E_s for runs without units in meso.json.
+`examples/meso_render_ovito.py` (similar options) renders the run with OVITO instead, so the video
+looks like an OVITO render (`pip install ovito`). Step-by-step:
 [docs/tutorial_mesoscale_animation.md](docs/tutorial_mesoscale_animation.md).
 
 **Scans, defects and prediction:**
@@ -614,10 +617,11 @@ with `checks.py` and `hardening_sensitivity.py`.
 
    | Gyroid G30: diagonal shear band | Primitive P30: layer collapse |
    |---|---|
-   | ![G30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_G30.gif) | ![P30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_P30.gif) |
+   | ![G30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_G30_ovito.gif) | ![P30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_P30_ovito.gif) |
 
-   Violet: particles that lost bonds (`examples/meso_animate.py --cracks`). MP4 versions are in
-   `figures/`.
+   Rendered with OVITO (`examples/meso_render_ovito.py --cracks`). Magenta: particles that lost
+   at least a third of their bonds. MP4 versions are in `figures/` (`*_ovito.mp4`); the earlier
+   matplotlib renders, with cracks in violet, are `fracture_FB_G30.mp4` and `fracture_FB_P30.mp4`.
 6. **Bonds also broke in compression; `--break-tension-only` stops that.**
    - Upstream LAMMPS `bpm/spring` and `bpm/spring/plastic` break a bond when |strain| > ε_c, so a
      bond shortened by 12.5 % breaks like one stretched by 12.5 %. In compression this removes

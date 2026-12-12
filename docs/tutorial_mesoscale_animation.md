@@ -216,6 +216,50 @@ In the video:
   that new contacts between struts are not detected. Up to 15 % no struts touch in this run.
   Do not use the set-up for densification.
 
+## OVITO-style rendering
+
+`examples/meso_render_ovito.py` renders the same run with OVITO itself, the visualization program
+widely used for atomistic and particle simulations. The result looks like an OVITO render:
+- ray-traced, shaded spheres with ambient occlusion and shadows (OVITO's Tachyon renderer);
+- a white background, a perspective camera, a coordinate tripod and OVITO's colour legend;
+- OVITO's own atomic-strain analysis ("Shear Strain") and its Rainbow colour map;
+- a small stress-strain inset on the right.
+
+Install the OVITO Python module (free). On a machine without a GPU, also install a software
+Vulkan driver:
+
+```
+pip install ovito
+sudo apt install mesa-vulkan-drivers
+```
+
+Render a fracture run (here the 3 × 3 × 3 gyroid G30 block of the Ti-6Al-4V validation):
+
+```
+python3 examples/meso_render_ovito.py RUN_DIR --cracks --stress-scale 121351 --out G30 --gif
+python3 examples/meso_render_ovito.py RUN_DIR --preview 40      # one frame, to set the view first
+```
+
+The steps inside are those you would click together in the OVITO desktop program:
+
+| Step | OVITO modifier | Setting |
+|---|---|---|
+| Local strain | Atomic strain | reference frame 0, cutoff 1.05 a |
+| Colours | Expression selection + Color coding | lattice particles (type 1), Shear Strain, 0 to `--vmax` |
+| Grips | Expression selection + Assign color | types 2 and 3, grey |
+| Cracks (`--cracks`) | Freeze property + Compute property + Assign color | c_nb at frame 0; magenta when ≥ 1/3 of bonds are lost |
+| Loose particles | Expression selection + Delete selected | particles with no bonds left (`--keep-free` keeps them) |
+
+Options:
+- `--az`, `--el`, `--fov` and `--zoom` set the view. The camera is fixed on the first frame, so it
+  does not follow fragments that fly off.
+- `--cmap` sets the colour map: `rainbow`, `viridis`, `hot` or `jet`.
+- `--background dark` gives a dark grey background.
+- `--no-ao` and a lower `--aa` give faster drafts.
+
+On 4 CPU cores a 1280 × 720 frame of 46,000 particles takes about 5 s, so a 75-frame video takes
+about 7 min.
+
 ## Other runs
 
 - **Any other run:** the script works on any `meso_tpms.py build` or `all` run folder, e.g.
