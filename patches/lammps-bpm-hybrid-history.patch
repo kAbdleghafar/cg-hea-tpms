@@ -2,7 +2,7 @@ LAMMPS patch: BPM bonds under bond_style hybrid with neighbour-list rebuilds (ag
 the bugs are also in stable_22Jul2025). Apply in the LAMMPS source root with:
     patch -p1 < lammps-bpm-hybrid-history.patch
 then rebuild LAMMPS with the BPM package. Three fixes, all seen with hybrid bpm/spring/plastic + bpm/spring
-joining the same particle pairs (meso_tpms.py with --hardening), and one new option (4):
+joining the same particle pairs (meso_tpms.py with --hardening), one new option (4) and an MPI deadlock fix (5):
 
 1. History order (fix_bond_history.*, BondBPM::pre_compute). On the first bond compute the history array
    was filled with FixBondHistory::post_neighbor() while bond_style hybrid had swapped neighbor->bondlist to
@@ -34,6 +34,13 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
    not save the BondBPM base settings). Checked: two particles compressed by 20 % stay bonded with "no"
    (also after write_restart / read_restart under hybrid) and break with the default; stretched by 20 %
    they break either way; a full lattice run without the keyword is unchanged to the last digit.
+
+5. MPI deadlock in bpm/spring with volume/factor (BondBPMSpring::compute). update_vol0() communicates with
+   the neighbouring ranks, but each rank called it only when it had itself broken a bond (or seen a bond
+   change), so the first bond that broke on one rank hung the run: that rank waited in forward_comm while
+   the others waited in the Allreduce of BondBPM::post_compute. The flag is now reduced over all ranks
+   first. Seen on a 2x2x2 periodic gyroid block (18,864 particles, 3 and 4 ranks) at the first broken bond.
+   Serial runs are unchanged.
 
 --- a/src/fix_bond_history.h
 +++ b/src/fix_bond_history.h
@@ -173,7 +180,16 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
    if (hybrid_flag) fix_bond_history->compress_history();
 --- a/src/BPM/bond_bpm_spring.cpp
 +++ b/src/BPM/bond_bpm_spring.cpp
-@@ -206,7 +206,7 @@
+@@ -140,6 +140,8 @@
+     }
+ 
+     bond_change_flag = calculate_vol();
++    // update_vol0() communicates: every rank must call it if any rank saw a change
++    MPI_Allreduce(MPI_IN_PLACE, &bond_change_flag, 1, MPI_INT, MPI_MAX, world);
+ 
+     if (!vol0_calculated) {
+       for (int i = 0; i < nmax; i++) vol0[i] = vol[i];
+@@ -206,7 +208,7 @@
  
      e = (r - r0) / r0;
  
@@ -182,7 +198,7 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
        bondlist[n][2] = 0;
        process_broken(i1, i2);
  
-@@ -242,7 +242,7 @@
+@@ -242,7 +244,7 @@
      fbond -= gamma[type] * dot * rinv;
      fbond *= rinv;
  
@@ -191,7 +207,21 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
        smooth = (r - r0) / (r0 * ecrit[type]);
        smooth *= smooth;
        smooth *= smooth;
-@@ -507,6 +507,7 @@
+@@ -266,8 +268,11 @@
+     if (evflag) ev_tally(i1, i2, nlocal, newton_bond, ebond, fbond, delx, dely, delz);
+   }
+ 
+-  // Update vol0 to account for any broken bonds
+-  if (bond_change_flag) update_vol0();
++  // Update vol0 to account for any broken bonds (on all ranks if any rank broke one)
++  if (volume_flag) {
++    MPI_Allreduce(MPI_IN_PLACE, &bond_change_flag, 1, MPI_INT, MPI_MAX, world);
++    if (bond_change_flag) update_vol0();
++  }
+ 
+   post_compute();
+ }
+@@ -507,6 +512,7 @@
  {
    fwrite(&smooth_flag, sizeof(int), 1, fp);
    fwrite(&normalize_flag, sizeof(int), 1, fp);
@@ -199,7 +229,7 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
    fwrite(&volume_flag, sizeof(int), 1, fp);
    fwrite(&vol0_calculated, sizeof(int), 1, fp);
  }
-@@ -520,11 +521,13 @@
+@@ -520,11 +526,13 @@
    if (comm->me == 0) {
      utils::sfread(FLERR, &smooth_flag, sizeof(int), 1, fp, nullptr, error);
      utils::sfread(FLERR, &normalize_flag, sizeof(int), 1, fp, nullptr, error);
@@ -213,7 +243,7 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
    MPI_Bcast(&volume_flag, 1, MPI_INT, 0, world);
    MPI_Bcast(&vol0_calculated, 1, MPI_INT, 0, world);
  }
-@@ -579,7 +582,7 @@
+@@ -579,7 +587,7 @@
    fforce -= gamma[type] * dot * rinv;
    fforce *= rinv;
  

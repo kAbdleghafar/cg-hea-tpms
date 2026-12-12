@@ -34,7 +34,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
 | `examples/meso_proof_hardening.sh`, `examples/meso_proof_hardening_analyze.py` | Hardening test: does yield or hardening / yield set the primitive network's collapse? |
 | `examples/validation/ti64_tpms/` | Open LPBF Ti-6Al-4V TPMS compression data (two Mendeley Data sets, CC BY 4.0) as clean CSVs, for validation |
-| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI), and the `break/compression no` bond keyword (`--break-tension-only`) |
+| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI, also with bond breaking), and the `break/compression no` bond keyword (`--break-tension-only`) |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -741,10 +741,12 @@ unaffected, but new contacts between unbonded particles are not detected. That i
 small and moderate strain; it is not suitable for densification. Plain perfectly plastic runs
 (ν 0.25, no hardening, one bond style) rebuild normally.
 
-`patches/lammps-bpm-hybrid-history.patch` fixes it, plus two related bugs that appear once bonds
+`patches/lammps-bpm-hybrid-history.patch` fixes it, plus three related bugs that appear once bonds
 break with rebuilds on:
 - A broken bond misaligned the overlay's stored rest lengths, and the solid shattered at failure.
 - An error, "Special bond i j not found", for pairs joined by both a plastic and an overlay bond.
+- On several MPI ranks with `--nu` (the `volume/factor` term of `bpm/spring`), the run hung at the
+  first broken bond: only the rank that broke it joined a communication step that needs every rank.
 
 Apply it with `patch -p1` in the LAMMPS source, then rebuild with the BPM package. With patched
 LAMMPS:
