@@ -1,0 +1,233 @@
+# Findings so far: mesoscale TPMS model and its validation
+
+Status as of 12 December 2026. This file collects the results of the mesoscale work in one place:
+the model checks, the Ti-Zr-Nb lattice results, the scaling tests, and the validation against
+compression tests of printed Ti-6Al-4V lattices. The README holds the same numbers with the
+commands that produce them; figures and data are in `examples/meso_results/` and
+`examples/validation/ti64_tpms/figures/`.
+
+## Summary
+
+- **Stiffness is predictive.** Periodic cells agree with atomistic MD within about 5 % on average,
+  and with the dense printed Ti-6Al-4V lattices (G30: 18.5 vs 18.1 GPa).
+- **Yield is 10–25 % conservative** against the printed lattices.
+- **One lattice run serves every alloy.** A lattice's curve is its solid's curve times a
+  geometry-dependent knockdown K(ε/ε_y), within about 5 %. The Poisson ratio stays an input.
+- **Hardening relative to yield decides whether a cell collapses.** Primitive cells with
+  H/σ_y ≈ 4 collapse; with ≈ 10 they keep hardening. Ti-Zr-Nb (H/σ_y 3.7) is on the collapsing side.
+- **Peak stress is within about 10 % of the tests** with 1 GPa bulk hardening and a break strain
+  calibrated to the alloy's 10 % elongation.
+- **Collapse strain is indicative only.** With only stretched bonds breaking, the G30 cell
+  collapses at the test's strain. The thick-walled G45 still collapses 5–6 % strain early, and
+  a 2×2×2 block collapses the same way, so the single periodic cell is not the cause.
+- **Five LAMMPS bugs were found and patched** (`patches/lammps-bpm-hybrid-history.patch`); one
+  multi-rank crash in large fracture runs remains open.
+
+## 1. The model and its convergence
+
+`meso_tpms.py` fills the TPMS solid with particles on an FCC lattice, joined by damped springs to
+first and second neighbours (exactly isotropic, ν 0.25; `--nu` adds a volume term for other
+Poisson ratios). Plastic bonds with linear hardening and bond breaking are optional.
+
+| Check | Result |
+|---|---|
+| Solid block | E = 1.02–1.025 E_s, ν 0.250–0.253 at resolutions 12–20 (the extra 2 % is the clamped faces) |
+| Periodic solid at ν 0.37 | ν 0.369 |
+| Strain rate, elastic | 10⁻³ to 10⁻⁴ changes E*/E_s by ≤ 0.6 %: 10⁻³ is quasi-static for the modulus |
+| Strain rate, plastic | 5× and 10× faster than 10⁻⁴ raise the post-yield stress by 4 % and 8–9 %; use 10⁻⁴ |
+| Resolution, network | Converged within about 1 % from res 12 to 20 |
+| Resolution, thin walls | Sheet about 2 % low at res 20; gyroid network ρ 0.3: K 2–6 % lower at res 20 than at 14, so use res 20 |
+| Resolution, solids | Res 10 and 14 agree within 0.1 % |
+| Resolution, animation run | The res 10 run in the tutorial underestimates stiffness by about 22 % |
+
+## 2. Ti-Zr-Nb lattices: elastic moduli
+
+All 7 surfaces, network and sheet, at ρ 0.4 / 0.5 / 0.6 (42 specimens, 2×2×2 blocks, res 20):
+E*/E_s ranges from 0.07 (Neovius network, ρ 0.4) to 0.39 (primitive network, ρ 0.6). Gibson–Ashby
+exponents m: 1.5–2.5 for most, 4.1 for the Neovius network, whose thin necks at the platens make it
+face-sensitive. Full table: README, `examples/meso_results/meso_moduli.csv`.
+
+**Against MD (40 nm cells):**
+- Clamped 2×2×2 blocks: within ±11 % for all 15 shared cases.
+- Periodic cells: mean |difference| 5.3 % at ν 0.25 and 5.0 % at ν 0.37. Gyroid network +1.5 to
+  +2 %, gyroid sheet −0.5 to +3.7 %, diamond +3 to +5 %, IWP +11 %, primitive network −8 to −4 %.
+- The remaining gaps come from geometry and MD-only effects (grains, strut surfaces), not from ν.
+
+**Other elastic effects:**
+- ν 0.25 → 0.37 changes E*/E_s by −1.6 to +4.2 %.
+- A clamped 2×2×2 block is 2–4 % stiffer than the periodic lattice for gyroid and diamond
+  networks, 5–8 % softer for the gyroid sheet and IWP, equal for the primitive network.
+- 2×2×2 → 3×3×3 cells changes little (−1.2 % gyroid, 0 % primitive); the Neovius network moves by
+  12 % with block size and face position. Prefer periodic cells for lattice moduli.
+
+## 3. Scaling: one lattice result for every alloy
+
+25 periodic cells, five materials, five geometries (`examples/meso_proof.sh`).
+
+| Spread (max − min)/mean | E*/E_s | K at ε_y | K at 2ε_y | K at 4ε_y |
+|---|---|---|---|---|
+| Yield varied 2.5× | 0 % | 0.4–4.2 % | 0.2–5.2 % | 1.9–3.7 % |
+| ν 0.30–0.42 | 4.3–8.2 % | 3.2–7.7 % | 1.6–10.4 % | 1.5–10.6 % |
+
+- Yield scales out: the input is the alloy's own bulk stress–strain curve. Compare lattices at the
+  same ε/ε_y, not by the 0.2 % offset yield, which drifts by up to 11 %.
+- Res 20 and strains to 15 % confirm it, except where a cell collapses.
+
+**Hardening test** (primitive network ρ 0.5, hardening swapped between two alloys):
+
+| σ_y/E_s | H/σ_y | Collapse | Peak strain | Stress at 15 % / peak |
+|---|---|---|---|---|
+| 0.004 | 9.9 | no | – | 1.00 |
+| 0.010 | 9.6 | no | – | 1.00 |
+| 0.004 | 4.3 | yes | 12.6 % | 0.93 |
+| 0.010 | 3.7 | yes | 9.6 % | 0.50 |
+
+H/σ_y decides whether the cell collapses; the yield decides when. Before the collapse K barely
+depends on hardening (within 4–6 %).
+
+## 4. Scans and printing defects
+
+`--voxels` builds a specimen from a µCT image; `--thickness-offset`, `--roughness`, `--porosity` and
+`--powder` add defects. A designed gyroid written as a noisy 20 µm image and read back matches at
+99.8 %; pores and powder hit their targets within 0.1–0.2 %. These tools are not yet validated
+against tests of printed parts.
+
+## 5. Validation: LPBF Ti-6Al-4V sheet TPMS in compression
+
+**Data:** sheet gyroid (G) and sheet primitive (P), 10 mm cubes at design densities 15, 30 and
+45 % (doi:10.17632/hmvg6rhfxj.2, CC BY 4.0). **Model:** periodic single cells at the printed
+densities, E 110 GPa, yield 1.0 GPa, ν 0.34. The test strain is corrected for a machine compliance
+of 0.104 /GPa, fitted from the four specimens with printed density ≥ 0.35.
+
+### 5.1 Up to the peak
+
+| | Result |
+|---|---|
+| Initial slope | G30 18.5 GPa (model) vs 18.1 (test); thin walls softer than the model: G15 3.6 vs 8.2, P15 3.0 vs 3.8 GPa |
+| 0.2 % yield, model/test | G30 0.90, G45 0.87, P30 0.78, P45 0.85, P15 0.75 |
+| G15 | About 2× too strong: its printed density includes attached powder (roughness Sa 283 µm on a 151 µm wall) |
+| After yield | With 3 GPa hardening the model keeps rising; the tests level off, then collapse |
+
+### 5.2 Why the tests collapse and the cells did not
+
+1. **Bulk hardening sets the trend, not the collapse.** With 0–0.5 GPa hardening the model levels
+   off like the tests, 5–14 % above them at 4–6 % strain. The knockdown carries a run to another
+   hardening within 3 %.
+2. **A 2×2×2 periodic block changes nothing without fracture:** within 1 % of the single cell to
+   15 % strain for G30 and P30.
+3. **Wall fracture gives the peak.** Break strain ε_c 0.125, calibrated on a tension bar to the
+   ~10 % elongation of LPBF Ti-6Al-4V. Every lattice now peaks; with 3 GPa hardening the peaks
+   are 9–30 % above the tests.
+
+### 5.3 Fracture with 1 GPa hardening
+
+The tension bar still fails at 10.1 % strain with 1 GPa, so the calibration carries over.
+
+| Case | Peak, model / test (MPa) | Strain at peak, model / test | Collapse (< 90 % of peak), model / test |
+|---|---|---|---|
+| G30 | 265 / 243 | 4.1 / 5.3 % | 6.3 / 8.9 % |
+| G45 | 431 / 425 | 3.5 / 7.3 % | 5.4 / 12.4 % |
+| P15 | 72 / 72 | 6.0 / 4.2 % | 9.5 / 5.9 % |
+| P30 | 238 / 221 | 6.1 / 5.3 % | 8.5 / 9.1 % |
+| P45 | 452 / 400 | 7.8 / 5.6 % | 11.4 % / not reached |
+
+Peaks are within about 10 %; the gyroids peak and collapse early, the primitives peak late.
+
+### 5.4 Finite 3×3×3 blocks with free sides
+
+Bonded grips, no periodic boundaries, res 10, against periodic cells at the same settings.
+
+| | Peak (MPa) | At peak | Below 90 % | Below 70 % |
+|---|---|---|---|---|
+| G30 test | 243 | 5.3 % | 8.9 % | 10.6 % |
+| G30 finite block | 229 | 3.2 % | 4.3 % | 6.5 % |
+| G30 periodic cell | 249 | 5.0 % | 6.4 % | 9.1 % |
+| P30 test | 221 | 5.3 % | 9.1 % | 10.5 % |
+| P30 finite block | 204 | 4.7 % | 7.4 % | 8.7 % |
+| P30 periodic cell | 217 | 6.4 % | 8.9 % | 13.0 % |
+
+- The blocks fail the way printed lattices do: the gyroid along a diagonal shear band, the
+  primitive in a flat band through the middle row that collapses layer by layer
+  (`figures/fracture_FB_G30.mp4`, `fracture_FB_P30.mp4`).
+- The free sides lower the peak by 6–8 % and bring the collapse forward. The test cubes, about 5
+  gyroid or 3.5–4 primitive cells across, sit between block and cell.
+
+### 5.5 Bonds broke in compression too: tension-only breaking
+
+Upstream LAMMPS breaks a bond when |strain| > ε_c, so bonds on the compressed side of every plastic
+hinge broke. The patch adds `break/compression no` (`--break-tension-only`). The tension
+calibration is unchanged (half peak at 9.9 % vs 10.1 %).
+
+| | Peak (MPa) | At peak | Below 90 % | Below 70 % | Bonds left at 15 % |
+|---|---|---|---|---|---|
+| G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | |
+| G30 cell, both ways | 265 | 4.1 % | 6.3 % | 10.1 % | 78.6 % |
+| G30 cell, tension only | 273 | 5.5 % | 8.5 % | 10.7 % | 92.3 % |
+| G30 cell res 10, tension only | 254 | 6.0 % | 8.4 % | 10.4 % | 92.4 % |
+| G30 finite block, both ways | 229 | 3.2 % | 4.3 % | 6.5 % | 87.5 % |
+| G30 finite block, tension only | 237 | 4.0 % | 5.2 % | 6.2 % | 94.3 % |
+| G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | |
+| G45 cell, both ways | 431 | 3.5 % | 5.4 % | 12.1 % | 75.5 % |
+| G45 cell, tension only | 444 | 4.9 % | 6.4 % | 8.4 % | 92.2 % |
+| G45 cell res 10, tension only | 436 | 5.2 % | 7.4 % | 9.8 % | 90.4 % |
+| G45 2×2×2 periodic block res 10, tension only | 437 | 5.3 % | 7.5 % | 9.7 % | 90.6 % |
+
+- **G30:** the periodic cell now peaks and collapses at the test's strains. Compression breaking
+  caused its early collapse.
+- **G30 finite block:** still collapses early; the free sides, not compression breaking, cause it.
+- **G45:** the peak moves later (3.5 → 4.9 %) but the cell still collapses about 6 % strain before
+  the test, with only 1.6 % of bonds broken by 7 %.
+- **G45 2×2×2 periodic block:** follows its single cell (peak and collapse strains within 0.1 %
+  strain, stresses within 2 % of the peak on average). So the early collapse is not a
+  single-cell artifact; the cause is in how the model treats the thick walls.
+
+### 5.6 What this means for predictions
+
+| Quantity | Status |
+|---|---|
+| Elastic response | Predictive for well-printed walls |
+| Yield | About 10–25 % conservative |
+| Plateau | Needs the real bulk hardening of the printed material |
+| Peak stress | Within about 10 % with hardening near 1 GPa and a calibrated `--break-strain` |
+| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early |
+| Thin LPBF walls | Need their real load-bearing thickness (`--thickness-offset`, µCT), not the weighed density |
+
+## 6. LAMMPS bugs found and patched
+
+All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
+`patches/lammps-bpm-hybrid-history.patch`:
+
+1. **History order under `bond_style hybrid`.** The plastic springs' rest lengths were scrambled
+   at the first neighbour-list rebuild (stress 1.28 → 0.58 GPa). Unpatched runs use
+   `neigh_modify once yes` instead.
+2. **History of other substyles at a bond break:** the overlay's rest lengths were misaligned and
+   the solid shattered at failure.
+3. **Pairs joined by two bonds:** "Special bond i j not found" errors.
+4. **New keyword `break/compression no`:** only stretched bonds break (kept in restart files).
+5. **MPI deadlock at the first broken bond** with the `volume/factor` term (`--nu`): only the rank
+   that broke the bond entered a communication every rank must join. With the fix a G45 cell on 2
+   ranks matches the serial run exactly to 10 % strain.
+
+With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--checkpoint` /
+`resume` match an uninterrupted run to 0.03 %.
+
+**Still open:**
+- An 18,864-particle block with bond breaking crashed with a segmentation fault on 4 ranks at
+  10.5 % strain (not reproduced on a small cell). It was finished in serial from its checkpoint;
+  large fracture runs are safest in serial.
+- Resuming from a checkpoint works in serial only.
+
+## 7. Open questions and next steps
+
+- **G45 early collapse.** Is the break strain, calibrated on a thin tension bar, right for thick
+  walls in bending? A tension bar at the G45 wall thickness, or a resolution study of the break
+  strain, would test it. The printed G45 wall geometry (µCT) may also differ from the design.
+- **Finite blocks.** A 5×5×5 block, closer to the test cubes, with platens and friction instead
+  of bonded grips, would show how much of the early collapse is block size.
+- **Thin walls (G15, P15).** Rebuild with `--thickness-offset` or a µCT scan for the real
+  load-bearing wall.
+- **Primitives with tension-only breaking.** Only the gyroids were rerun; P30 and P45 should be
+  checked too.
+- **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,
+  measured bulk curve) to the Ti-Zr-Nb lattices.
+- **The 4-rank segfault** in large fracture runs.
