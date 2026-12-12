@@ -27,6 +27,8 @@
 #   SC9_G45, SC9S2_G45, SC18_G45, SC10_G30  2x2x2 periodic blocks at res RES_B, tension only, with a smooth
 #                    cell-to-cell density scatter (--density-scatter 0.09 / 0.18 for G45, two seeds at 0.09;
 #                    0.10 for G30): do cells that fail one after another spread the collapse?
+#   F5_G45, F5SC9_G45  finite 5x5x5 G45 blocks (the 10 mm test cube) at res RES_B, free sides, bonded grips,
+#                    tension only, uniform and with density scatter 0.09 (~300,000 particles, ~19 h serial each)
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
 #   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
@@ -97,10 +99,13 @@ if [ "${BUILD_H1F:-1}" = 1 ]; then
     b SC9S2_G45 gyroid 0.5894 $RB 2 $SC --density-scatter 0.09 --seed 2
     b SC18_G45 gyroid 0.5894 $RB 2 $SC --density-scatter 0.18 --seed 1
     b SC10_G30 gyroid 0.4262 $RB 2 $SC --density-scatter 0.10 --seed 1
+    # finite 5x5x5 G45 blocks (10 mm, the test cube) at res RES_B: uniform and with density scatter 0.09
+    NB=5 DUMP_B=0.005 fb F5_G45 gyroid 0.5894 --break-tension-only
+    NB=5 DUMP_B=0.005 fb F5SC9_G45 gyroid 0.5894 --break-tension-only --density-scatter 0.09 --scatter-length 0.5 --seed 1
   fi
 fi
 [ "$MODE" = build ] && exit 0
 cd "$W/runs"                                            # serial lmp per run, largest first
-for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_* T2_* E*R_* W_* FR_* SC*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
+for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_* T2_* E*R_* W_* FR_* SC* F5*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
  | sort -rn | awk '{print $2}' \
  | xargs -r -P "$JOBS" -I{} bash "$R/run_one.sh" {}
