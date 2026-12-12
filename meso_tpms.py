@@ -34,6 +34,12 @@ Model
                  continues an interrupted run (serial lmp).
     --break-strain  brittle bond failure; --break-tension-only lets only stretched bonds break
                  (LAMMPS breaks |strain| > ecrit, compressed bonds too; needs the patch below).
+    --friction MU  Coulomb friction between particles that touch without a bond (broken walls
+                 pressed together). Without it the contact is a frictionless repulsion (pair
+                 bpm/spring). With it: pair granular, the same normal spring and damping plus a
+                 tangential spring capped at MU x normal force; particles become spheres that
+                 can spin (atom_style bpm/sphere, fix nve/sphere). Needs --rebuild and LAMMPS
+                 built with the GRANULAR package.
     --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
                  --thickness-offset, --roughness, --porosity and --powder, printing defects on any
                  geometry (meso_geometry.py). `voxelize` writes a designed TPMS as an image.
@@ -250,7 +256,13 @@ def physical(E_s=None, rho_s=None, cell=None):
 
 
 def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001, tension=False,
-          checkpoint=0.0, rebuild=False):
+          checkpoint=0.0, rebuild=False, friction=0.0):
+    """Writes tpms.data, in.compress (in.resume with checkpoint) and meso.json. friction > 0: frictional
+    contacts between unbonded particles (pair granular; needs rebuild and LAMMPS with GRANULAR)."""
+    if friction < 0:
+        raise ValueError("--friction must be >= 0")
+    if friction > 0 and not rebuild:
+        raise ValueError("--friction needs --rebuild: contacts form as walls break and meet")
     os.makedirs(out, exist_ok=True)
     pos, types, (b1, b2) = s["pos"], s["types"], s["bonds"]
     if s["periodic"]:
@@ -305,10 +317,17 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
                 f"30 extra bond per atom\n60 extra special per atom\n\n")
         for k, ax in enumerate("xyz"):
             f.write(f"{lo[k]:.6f} {hi[k]:.6f} {ax}lo {ax}hi\n")
-        f.write("\nMasses\n\n" + "".join(f"{t} {s['m']:.8g}\n" for t in (1, 2, 3)))
-        f.write("\nAtoms # bond\n\n")
-        f.writelines(f"{i+1} 1 {t} {x:.6f} {y:.6f} {z:.6f}\n" for i, (t, (x, y, z)) in
-                     enumerate(zip(types, pos)))
+        if friction > 0:            # spheres of diameter = first-neighbour distance, same mass per particle
+            dia = s["a"] / np.sqrt(2)
+            rho_p = s["m"] / (np.pi / 6 * dia**3)
+            f.write("\nAtoms # bpm/sphere\n\n")
+            f.writelines(f"{i+1} 1 {t} {dia:.12g} {rho_p:.12g} {x:.6f} {y:.6f} {z:.6f}\n" for i, (t, (x, y, z)) in
+                         enumerate(zip(types, pos)))
+        else:
+            f.write("\nMasses\n\n" + "".join(f"{t} {s['m']:.8g}\n" for t in (1, 2, 3)))
+            f.write("\nAtoms # bond\n\n")
+            f.writelines(f"{i+1} 1 {t} {x:.6f} {y:.6f} {z:.6f}\n" for i, (t, (x, y, z)) in
+                         enumerate(zip(types, pos)))
         f.write("\nBonds\n\n")
         k = 0
         for bt, (bb, *_) in enumerate(table, 1):
@@ -327,6 +346,13 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     unit_note = (f"# Physical units: E_s = {u['E_s_GPa']:g} GPa, rho_s = {u['rho_s_gcc']:g} g/cm3, "
                  f"cell = {u['cell_m']:g} m -> stress x {u['E_s_GPa']:g} GPa, tau = {u['tau_s']:.4g} s,\n"
                  f"#   erate {erate:g}/tau = {erate / u['tau_s']:.4g} 1/s\n") if u else ""
+    if friction > 0:    # same normal spring k1 (d - r) and damping as pair bpm/spring; tangential spring k1/2
+        pair = (f"pair_style      granular                               # contacts between unbonded particles\n"
+                f"pair_coeff      * * hooke {k1:.8g} {g1:.8g} tangential linear_history {0.5 * k1:.8g} 1.0 "
+                f"{friction:g} damping velocity    # Coulomb friction {friction:g}")
+    else:
+        pair = (f"pair_style      bpm/spring\n"
+                f"pair_coeff      * * {k1:.8g} {s['a'] / np.sqrt(2):.8g} {g1:.8g}    # repulsion between unbonded particles")
     material = (f"isotropic, E = 1, Poisson ratio {s['nu']:g}"
                 + (f", bond yield strain {s['yield_strain']:g}" if plastic else "")
                 + (f" (+-{100 * s.get('yield_scatter', 0):.0f} % spread over {nsub} bond types)" if nsub > 1 else "")
@@ -342,15 +368,14 @@ variable        strain index {strain:g}
 units           lj
 dimension       3
 boundary        {'p p p' if s['periodic'] else 's s s'}
-atom_style      bond
+atom_style      {'bpm/sphere' if friction > 0 else 'bond'}
 newton          on off
 comm_modify     vel yes cutoff {3 * s['a']:.6g}
 special_bonds   lj 0.0 1.0 1.0 coul 1.0 1.0 1.0
 read_data       tpms.data
 bond_style      {bstyle}
 {coeffs}
-pair_style      bpm/spring
-pair_coeff      * * {k1:.8g} {s['a'] / np.sqrt(2):.8g} {g1:.8g}    # repulsion between unbonded particles
+{pair}
 neighbor        {0.3 * s['a']:.6g} bin
 {neigh}
 timestep        {dt:.6g}
@@ -360,6 +385,7 @@ variable        bonds equal c_nbt/2
 """
     if tension and not s["periodic"]:
         raise ValueError("--tension needs --periodic")
+    integ = "nve/sphere" if friction > 0 else "nve"
     if checkpoint > 0 and not rebuild:
         raise ValueError("--checkpoint needs --rebuild (patched LAMMPS): restart files lose the BPM bond "
                          "history of runs without neighbour-list rebuilds")
@@ -373,7 +399,7 @@ variable        ly0 equal $(ly)
 variable        strn  equal (lz-v_lz0)/v_lz0
 variable        stress equal -c_pv[3]                          # sigma_zz: tension positive, units of E_s
 variable        lat   equal 0.5*(lx/v_lx0+ly/v_ly0)-1.0
-fix             int all nve
+fix             int all {integ}
 fix             mom all momentum 100 linear 1 1 1             # no drift of the whole lattice
 fix             def all deform 1 z erate ${{erate}} remap x
 fix             bar all press/berendsen x 0.0 0.0 2.0 y 0.0 0.0 2.0 couple none modulus {0.5 * s['density']**2:.4g} dilate all
@@ -389,7 +415,7 @@ variable        ly0 equal $(ly)
 variable        strn  equal (v_lz0-lz)/v_lz0
 variable        stress equal c_pv[3]                           # -sigma_zz: compression positive, units of E_s
 variable        lat   equal 0.5*(lx/v_lx0+ly/v_ly0)-1.0
-fix             int all nve
+fix             int all {integ}
 fix             mom all momentum 100 linear 1 1 1             # no drift of the whole lattice
 fix             def all deform 1 z erate -${{erate}} remap x
 fix             bar all press/berendsen x 0.0 0.0 2.0 y 0.0 0.0 2.0 couple none modulus {0.5 * s['density']**2:.4g} dilate all
@@ -423,7 +449,7 @@ variable        rxy0 equal $(v_rxy)
 variable        vpush equal ${{erate}}*${{Lg}}
 fix             mvB gripB move linear 0.0 0.0 0.0
 fix             mvT gripT move linear 0.0 0.0 -${{vpush}}
-fix             int mobile nve
+fix             int mobile {integ}
 velocity        mobile ramp vz 0.0 -${{vpush}} z ${{zB}} ${{zT}} sum yes     # no start-up shock
 
 variable        d0    equal xcm(gripT,z)-xcm(gripB,z)
@@ -466,6 +492,8 @@ run             ${{nsteps}}
         meta["checkpoint_steps"] = nck
     if rebuild:
         meta["rebuild"] = True
+    if friction > 0:
+        meta["friction"] = friction
     with open(os.path.join(out, "meso.json"), "w") as f:
         json.dump(meta, f, indent=2, default=float)
     return meta
@@ -637,6 +665,9 @@ def main():
                        help="bond yield strains spread uniformly over mean x (1 +- this), avoids "
                             "simultaneous yielding of identical bonds (0 = all equal)")
         b.add_argument("--break-strain", type=float, default=0.0, help="bond failure strain (0 = elastic)")
+        b.add_argument("--friction", type=float, default=0.0,
+                       help="Coulomb friction coefficient between unbonded particles in contact (0 = "
+                            "frictionless repulsion); needs --rebuild and LAMMPS with the GRANULAR package")
         b.add_argument("--break-tension-only", action="store_true",
                        help="with --break-strain: only bonds stretched past it break, and smoothing applies "
                             "to stretched bonds only (LAMMPS breaks compressed bonds too); needs LAMMPS patched "
@@ -759,7 +790,7 @@ def main():
             continue
         m = write(s, out, erate, a.strain, a.dump_every, units=units, out_every=a.out_every,
                   tension=getattr(a, "tension", False), checkpoint=getattr(a, "checkpoint", 0.0),
-                  rebuild=getattr(a, "rebuild", False))
+                  rebuild=getattr(a, "rebuild", False), friction=getattr(a, "friction", 0.0))
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))

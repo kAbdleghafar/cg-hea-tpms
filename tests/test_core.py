@@ -868,6 +868,30 @@ class TestMesoPredict(unittest.TestCase):
             M.write(s, os.path.join(d, "n"), 1e-3, 0.04)
             self.assertNotIn("break/compression", style(s, os.path.join(d, "n")))
 
+    def test_friction(self):
+        import meso_tpms as M
+        with tempfile.TemporaryDirectory() as d:
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, periodic=True, yield_strain=0.01, hardening=0.03,
+                        break_strain=0.125, break_tension_only=True)
+            with self.assertRaises(ValueError):
+                M.write(s, os.path.join(d, "x"), 1e-3, 0.04, friction=0.5)         # needs rebuild
+            M.write(s, os.path.join(d, "f"), 1e-3, 0.04, rebuild=True, checkpoint=0.01, friction=0.5)
+            inp = open(os.path.join(d, "f", "in.compress")).read()
+            self.assertIn("atom_style      bpm/sphere", inp)
+            self.assertIn("pair_style      granular", inp)
+            self.assertIn("tangential linear_history", inp)
+            self.assertIn("fix             int all nve/sphere", inp)
+            self.assertIn("nve/sphere", open(os.path.join(d, "f", "in.resume")).read())
+            data = open(os.path.join(d, "f", "tpms.data")).read()
+            self.assertNotIn("Masses", data)
+            first = data.split("Atoms # bpm/sphere\n\n")[1].splitlines()[0].split()
+            dia, dens = float(first[3]), float(first[4])
+            self.assertAlmostEqual(dens * np.pi / 6 * dia**3, s["m"], places=10)  # same particle mass
+            self.assertAlmostEqual(dia, s["a"] / np.sqrt(2), places=7)
+            self.assertEqual(json.load(open(os.path.join(d, "f", "meso.json")))["friction"], 0.5)
+            M.write(s, os.path.join(d, "n"), 1e-3, 0.04, rebuild=True)
+            self.assertIn("pair_style      bpm/spring", open(os.path.join(d, "n", "in.compress")).read())
+
     def test_rebuild_checkpoint_resume(self):
         import meso_tpms as M
         with tempfile.TemporaryDirectory() as d:

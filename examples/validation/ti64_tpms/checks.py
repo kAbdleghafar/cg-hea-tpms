@@ -19,6 +19,9 @@ periodic single cells keep hardening?
     and 10 (T1_G45, T1R_G45) against a 2x2x2 periodic block (T2_G45).
 (k) Break strain: G30 and G45 cells at res 10, tension only, break strain 0.125 / 0.15 / 0.20 (T1R_, E15R_,
     E20R_); (l) the primitives P30 and P45 with tension-only breaking (T1_) against F1_: checks_break_strain.png.
+(m) Geometry and friction, gyroid cells at res 10, tension only: walls at the measured printed thickness (W_)
+    and Coulomb friction 0.5 between broken pieces (FR_) against T1R_; (n) P30 at res 14 with friction (FR_P30)
+    against T1_P30 and F1_P30: checks_geometry_friction.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
 """
@@ -318,6 +321,51 @@ def main():
         fig4.tight_layout(rect=(0, 0.04, 1, 1))
         fig4.savefig(os.path.join(a.workdir, "checks_break_strain.png"), dpi=130)
         print("wrote", os.path.join(a.workdir, "checks_break_strain.png"))
+    if any(have(p + lab) for p in ("W_", "FR_") for lab in ("G30", "G45", "P30")):
+        print("\n(m) gyroid cells res 10, tension only: printed wall thickness, friction; (n) P30 res 14, friction")
+        print(f"{'case':5s} {'':30s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}"
+              f" {'at 14-15 %':>10s}")
+        fig5, ax5 = plt.subplots(1, 2, figsize=(13, 5.2))
+        tail_mean = lambda e, s_: float(s_[(e >= 0.14) & (e <= 0.15)].mean()) if (e >= 0.14).any() else float("nan")
+        sets = ((("G30", "G45"), ax5[0], (("T1R_", "weighed density, frictionless", "-."),
+                                          ("W_", "measured wall thickness", "--"), ("FR_", "friction 0.5", "-"))),
+                (("P30",), ax5[1], (("F1_", "compressed bonds break", ":"), ("T1_", "tension only", "-."),
+                                    ("FR_", "tension only, friction 0.5", "-"))))
+        for labs, ax, variants in sets:
+            for lab in labs:
+                c = cols[lab[1:]]
+                e, s_ = test[lab][:2]
+                ax.plot(100 * e, s_, color=c, lw=2.4, alpha=0.4, label=f"test {lab}")
+                pk, ep, e90, e70 = drops(e, s_)
+                late = tail_mean(e, s_)
+                print(f"{lab:5s} {'test':30s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}%"
+                      f" {'':10s} {late:10.0f}")
+                for pre, name, ls in variants:
+                    if not have(pre + lab):
+                        continue
+                    e, s_, bf = run(pre + lab)
+                    if e.max() < 0.01:
+                        continue
+                    ax.plot(100 * e, s_, color=c, lw=1.5, ls=ls, label=f"{lab} {name}")
+                    pk, ep, e90, e70 = drops(e, s_)
+                    late = tail_mean(e, s_)
+                    print(f"{lab:5s} {name:30s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
+                          f"{100 * bf[-1]:9.1f}% {late:10.0f}"
+                          + ("" if e.max() > 0.149 else f"  (run at {100 * e.max():.1f} %)"))
+                    rows.append(dict(check="geometry_friction", case=f"{pre}{lab}", peak=pk, e_peak=ep, e_90=e90,
+                                     e_70=e70, bonds_left=bf[-1], stress_14_15=late))
+        ax5[0].set_title("(m) Gyroid cells, tension only, res 10: wall thickness and friction")
+        ax5[1].set_title("(n) P30 cell, res 14: friction between broken pieces")
+        for x in ax5:
+            style(x)
+            x.set_ylim(0, 620)
+            x.legend(frameon=False, fontsize=8, loc="upper right", ncol=2)
+        fig5.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa, bulk hardening 1 GPa, break "
+                  "strain 0.125. Measured wall: G30 0.234 mm, G45 0.351 mm (densities 0.328, 0.475 instead of "
+                  "the weighed 0.426, 0.589).", fontsize=8.5, color="#6b6b6b")
+        fig5.tight_layout(rect=(0, 0.04, 1, 1))
+        fig5.savefig(os.path.join(a.workdir, "checks_geometry_friction.png"), dpi=130)
+        print("wrote", os.path.join(a.workdir, "checks_geometry_friction.png"))
     if rows:
         keys = list(dict.fromkeys(k for r in rows for k in r))
         with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:

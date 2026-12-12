@@ -810,7 +810,10 @@ LAMMPS:
 - `--checkpoint 0.01` (periodic runs and finite blocks) writes a restart file every 1 % strain and an
   `in.resume`. After an interruption, `python3 meso_tpms.py resume DIR --lmp /path/to/lmp`
   trims the outputs to the newest restart and continues. A resumed run matches an
-  uninterrupted one to 0.03 %.
+  uninterrupted one to 0.03 %. With bond breaking it matches until bonds start to break; after
+  that, round-off decides which of two near-critical bonds breaks first. A res-6 G30 cell resumed
+  at 2 % departs from the uninterrupted run at 6–8 % strain, by up to 19 % of the peak after
+  collapse, with or without `--friction`. Treat post-collapse curves as one sample from such a spread.
 - Resuming works in serial only: on several MPI ranks, LAMMPS 30 Sep 2026 aborts in setup.
 - Restart files do not keep the `bpm/spring` coefficients under `bond_style hybrid`, so
   `in.resume` sets all bond coefficients again.
@@ -818,6 +821,13 @@ LAMMPS:
   `break/compression no`: only stretched bonds break. Upstream LAMMPS breaks a bond when
   |strain| > ε_c, so compressed bonds break too, and its smoothing weakens them as they approach
   −ε_c.
+- `--friction MU` (with `--rebuild`) gives broken pieces Coulomb friction where they touch. The
+  default contact (`pair_style bpm/spring`) is a frictionless repulsion, so a cracked layer slides
+  freely. With `--friction` the input uses `pair_style granular`: the same normal spring and
+  damping, plus a tangential spring (k₁/2) capped at MU × the normal force. The particles become
+  spheres that can spin (`atom_style bpm/sphere`, `fix nve/sphere`), with the same mass. Bonded
+  pairs are unaffected, so the curve is identical until bonds break. Build LAMMPS with the
+  GRANULAR package too (`cmake -D PKG_BPM=on -D PKG_GRANULAR=on`).
 
 ## What FCC vs BCC changes
 
@@ -939,6 +949,7 @@ For a periodic TPMS cell this is the apparent stress of the cellular material.
     gives the ~10 % elongation of LPBF Ti-6Al-4V at res 6).
   * Upstream LAMMPS also breaks compressed bonds; use `--break-tension-only` (needs the patch)
     for compression runs with fracture.
+  * Broken pieces touch without friction unless `--friction` is given (needs the GRANULAR package).
   * Scans and defects aren't yet validated against compression tests of printed parts.
 
 ## Tests

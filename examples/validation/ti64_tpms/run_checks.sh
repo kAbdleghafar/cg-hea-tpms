@@ -20,6 +20,10 @@
 #   T1_P30, T1_P45   the primitives with tension-only breaking (as F1_P30, F1_P45)
 #   E15R_*, E20R_*   G30 and G45 cells at res RES_B, tension only, break strain 0.15 and 0.20 instead of EB:
 #                    is the break strain, calibrated in uniform tension, too low for walls in bending?
+#   W_G30, W_G45     G30 and G45 cells at res RES_B, tension only, with walls at the measured printed
+#                    thickness (lower density than weighed): do thinner walls collapse later?
+#   FR_G30, FR_G45, FR_P30  as T1R_G30, T1R_G45 and T1_P30 with Coulomb friction 0.5 between broken pieces
+#                    (--friction; patched LAMMPS built with the GRANULAR package)
 # Usage (repo root): EB=0.125 bash examples/validation/ti64_tpms/run_checks.sh WORKDIR [build|run]
 #   "build" only builds; "run" (default) builds and runs everything not finished, JOBS (4) at a time.
 #   EXTRA and LMP as in run_sims.sh (checkpointed runs with patched LAMMPS).
@@ -76,10 +80,18 @@ if [ "${BUILD_H1F:-1}" = 1 ]; then
       b E${t}R_G30 gyroid 0.4262 $RB 1 --hardening 1.0 --break-strain $e --break-tension-only
       b E${t}R_G45 gyroid 0.5894 $RB 1 --hardening 1.0 --break-strain $e --break-tension-only
     done
+    # walls at the measured printed thickness (geometry_A.csv) instead of the weighed density:
+    # density from the design wall-density pairs, linear between them (G30 0.234 mm, G45 0.351 mm)
+    b W_G30 gyroid 0.3277 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only
+    b W_G45 gyroid 0.4751 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only
+    # Coulomb friction 0.5 between broken pieces (LAMMPS with GRANULAR) instead of frictionless contact
+    b FR_G30 gyroid 0.4262 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only --friction 0.5
+    b FR_G45 gyroid 0.5894 $RB 1 --hardening 1.0 --break-strain $EB --break-tension-only --friction 0.5
+    b FR_P30 primitive 0.3924 14 1 --hardening 1.0 --break-strain $EB --break-tension-only --friction 0.5
   fi
 fi
 [ "$MODE" = build ] && exit 0
 cd "$W/runs"                                            # serial lmp per run, largest first
-for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_* T2_* E*R_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
+for d in H1_* B2_* R_* F_* F1_* F1R_* FB_* T1_* T1R_* TB_* T2_* E*R_* W_* FR_*; do [ -d "$d" ] || continue; grep -qs "Total wall" $d/log.lammps || echo "$(python3 -c "import json;m=json.load(open('$d/meso.json'));print(m['n_particles']*m['steps'])") $d"; done \
  | sort -rn | awk '{print $2}' \
  | xargs -r -P "$JOBS" -I{} bash "$R/run_one.sh" {}
