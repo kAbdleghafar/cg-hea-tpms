@@ -34,7 +34,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/meso_proof_hires.sh`, `examples/meso_proof_hires_analyze.py` | Follow-up check of the scaling result at `--res 20` and to 15 % strain |
 | `examples/meso_proof_hardening.sh`, `examples/meso_proof_hardening_analyze.py` | Hardening test: does yield or hardening / yield set the primitive network's collapse? |
 | `examples/validation/ti64_tpms/` | Open LPBF Ti-6Al-4V TPMS compression data (two Mendeley Data sets, CC BY 4.0) as clean CSVs, for validation |
-| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI, also with bond breaking), and the `break/compression no` bond keyword (`--break-tension-only`) |
+| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI), and the `break/compression no` bond keyword (`--break-tension-only`) |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -631,14 +631,20 @@ with `checks.py` and `hardening_sensitivity.py`.
      | G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | |
      | G45 cell, both ways | 431 | 3.5 % | 5.4 % | 12.1 % | 75.5 % |
      | G45 cell, tension only | 444 | 4.9 % | 6.4 % | 8.4 % | 92.2 % |
+     | G45 cell res 10, tension only | 436 | 5.2 % | 7.4 % | 9.8 % | 90.4 % |
+     | G45 2×2×2 periodic block res 10, tension only | 437 | 5.3 % | 7.5 % | 9.7 % | 90.6 % |
 
    - G30: the periodic cell now peaks and collapses at the test's strains. Compression breaking
      was the cause of its early collapse.
    - G45: the peak moves later (3.5 % → 4.9 %), but the cell still collapses about 6 % strain
      before the test, with only 1.6 % of bonds broken by 7 %. Damage gathers in a band near the
-     top of the cell and along a diagonal. One explanation, not yet tested: a single periodic
-     cell repeats that band in every cell at once, while in the 10 mm cube a band must line up
-     through about 5 cells. A 2×2×2 periodic block with fracture would test this.
+     top of the cell and along a diagonal.
+   - A 2×2×2 periodic G45 block (`T2_G45`, 18,864 particles) follows its single cell
+     (`T1R_G45`, same resolution): peak and both collapse strains within 0.1 % strain of the cell's,
+     stresses within 2 % of the peak on average (7 % at most, after collapse). So the single cell does
+     not collapse early because it repeats one band in every cell; the cause lies in the walls
+     themselves. Still open: whether the break strain, calibrated on a thin tension bar, fits
+     the bending of thick walls, and how the printed G45 walls differ from the CAD ones.
    - Finite G30 block: the peak rises by 8 MPa, but it still collapses early. Its early collapse
      comes from the free sides, not from compression breaking.
    - Figure: `figures/checks_tension_only.png`; video of the finite block:
@@ -747,6 +753,10 @@ break with rebuilds on:
 - An error, "Special bond i j not found", for pairs joined by both a plastic and an overlay bond.
 - On several MPI ranks with `--nu` (the `volume/factor` term of `bpm/spring`), the run hung at the
   first broken bond: only the rank that broke it joined a communication step that needs every rank.
+  With the fix, a G45 cell with bond breaking on 2 ranks matches the serial run exactly to 10 %
+  strain, past which round-off grows once many bonds have broken (1 % at 15 %). A larger block
+  (18,864 particles) on 4 ranks still crashed with a segmentation fault at 10.5 % strain; it was
+  finished in serial from its checkpoint. Large fracture runs are safest in serial.
 
 Apply it with `patch -p1` in the LAMMPS source, then rebuild with the BPM package. With patched
 LAMMPS:
