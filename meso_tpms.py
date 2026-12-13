@@ -34,6 +34,11 @@ Model
                  continues an interrupted run (serial lmp).
     --break-strain  brittle bond failure; --break-tension-only lets only stretched bonds break
                  (LAMMPS breaks |strain| > ecrit, compressed bonds too; needs the patch below).
+    --break-triax D REF  break strain that depends on the local stress state (patched LAMMPS, bond
+                 keyword break/triax; needs --nu != 0.25 for the volume term): ecrit x exp(-D (eta - REF)),
+                 eta = local dilatation / bond strain, kept within 0.5-2.5x. Sheared or compacted walls
+                 stretch further before cracking, as in Johnson-Cook failure loci. REF: eta of the
+                 calibration tension bar at failure, so its elongation is unchanged.
     --friction MU  Coulomb friction between particles that touch without a bond (broken walls
                  pressed together). Without it the contact is a frictionless repulsion (pair
                  bpm/spring). With it: pair granular, the same normal spring and damping plus a
@@ -131,7 +136,8 @@ def nu_coefficients(nu):
 def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=20, grip=0.6,
           break_strain=0.0, zeta=0.3, periodic=False, offset=(0.0, 0.0, 0.0), nu=0.25,
           yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5, voxels=None, defects=None,
-          break_tension_only=False, density_scatter=0.0, scatter_length=0.5, scatter_seed=0):
+          break_tension_only=False, density_scatter=0.0, scatter_length=0.5, scatter_seed=0,
+          break_triax=None):
     """Particles, bonds and grips of one specimen. Returns a dict (see write()).
     voxels: dict(img=[x, y, z] array, voxel_size=cell units, threshold=None|value, path=str) takes
     the solid from an image (a µCT scan) instead of the TPMS equation; `cells` is then ignored and
@@ -236,6 +242,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
                 yield_scatter=yield_scatter, yield_subtypes=yield_subtypes if yield_scatter > 0 else 1,
                 ecrit=break_strain if break_strain > 0 else 1e6, dt=0.1 / w, cells=cells.tolist(),
                 break_tension_only=bool(break_tension_only and break_strain > 0),
+                break_triax=list(map(float, break_triax)) if break_triax and break_strain > 0 else None,
                 periodic=periodic, offset=list(map(float, offset)),
                 surface=surface, phase=ph, level=level, density_target=density,
                 density=len(pos) * m / np.prod(cells), removed=int((~big).sum()), res=res,
@@ -323,6 +330,10 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     kw = " break no smooth no" if s["ecrit"] > 1e5 else ""
     if s.get("break_tension_only"):             # patched LAMMPS: compressed bonds neither break nor soften
         kw += " break/compression no"
+    if s.get("break_triax"):                    # patched LAMMPS: stress-state dependent break strain
+        if not (s["av"] or (s.get("overlay") and s["overlay"]["av"])):
+            raise ValueError("--break-triax needs the volume term (--nu other than 0.25)")
+        kw += " break/triax {:g} {:g}".format(*s["break_triax"])
     ec = min(s["ecrit"], 1.0)
     ov = s.get("overlay")
     # bond types: (pairs, style, coefficients, comment)
@@ -710,6 +721,9 @@ def main():
                        help="bond yield strains spread uniformly over mean x (1 +- this), avoids "
                             "simultaneous yielding of identical bonds (0 = all equal)")
         b.add_argument("--break-strain", type=float, default=0.0, help="bond failure strain (0 = elastic)")
+        b.add_argument("--break-triax", type=float, nargs=2, metavar=("D", "REF"), default=None,
+                       help="with --break-strain: break strain x exp(-D (eta - REF)), eta = local dilatation / "
+                            "bond strain (0.5-2.5x); needs the patched LAMMPS (bond keyword break/triax)")
         b.add_argument("--friction", type=float, default=0.0,
                        help="Coulomb friction coefficient between unbonded particles in contact (0 = "
                             "frictionless repulsion); needs --rebuild and LAMMPS with the GRANULAR package")
@@ -832,7 +846,7 @@ def main():
             a.out, "solid" if surf == "solid" else f"{surf}_{ph}_rho{int(round(100 * dens)):03d}")
         try:
             s = build(surf, ph, dens, cells, a.res, break_strain=a.break_strain, zeta=a.zeta,
-                      break_tension_only=a.break_tension_only,
+                      break_tension_only=a.break_tension_only, break_triax=getattr(a, "break_triax", None),
                       density_scatter=getattr(a, "density_scatter", 0.0), scatter_length=getattr(a, "scatter_length", 0.5),
                       scatter_seed=getattr(a, "seed", 0),
                       periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys, hardening=H,

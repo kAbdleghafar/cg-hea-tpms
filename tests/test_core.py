@@ -868,6 +868,25 @@ class TestMesoPredict(unittest.TestCase):
             M.write(s, os.path.join(d, "n"), 1e-3, 0.04)
             self.assertNotIn("break/compression", style(s, os.path.join(d, "n")))
 
+    def test_break_triax(self):
+        import meso_tpms as M
+        style = lambda d: next(l for l in open(os.path.join(d, "in.compress")) if l.startswith("bond_style"))
+        with tempfile.TemporaryDirectory() as d:
+            kw = dict(periodic=True, yield_strain=0.01, hardening=0.03, break_strain=0.125, break_tension_only=True)
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, nu=0.34, break_triax=(4.0, 0.02), **kw)
+            M.write(s, os.path.join(d, "t"), 1e-3, 0.04)
+            line = style(os.path.join(d, "t"))
+            self.assertEqual(line.count("break/triax 4 0.02"), 2)             # both hybrid substyles
+            self.assertIn("volume/factor yes", line)
+            self.assertEqual(json.load(open(os.path.join(d, "t", "meso.json")))["break_triax"], [4.0, 0.02])
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, break_triax=(4.0, 0.02), **kw)   # nu 0.25: no volume term
+            with self.assertRaises(ValueError):
+                M.write(s, os.path.join(d, "x"), 1e-3, 0.04)
+            kw["break_strain"] = 0.0                                          # no breaking: keyword dropped
+            s = M.build("solid", "solid", 1.0, [1, 1, 1], 4, nu=0.34, break_triax=(4.0, 0.02), **kw)
+            M.write(s, os.path.join(d, "n"), 1e-3, 0.04)
+            self.assertNotIn("break/triax", style(os.path.join(d, "n")))
+
     def test_friction(self):
         import meso_tpms as M
         with tempfile.TemporaryDirectory() as d:
