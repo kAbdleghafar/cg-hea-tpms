@@ -1,6 +1,6 @@
 # Findings so far: mesoscale TPMS model and its validation
 
-Status as of 12 December 2026. This file collects the results of the mesoscale work in one place:
+Status as of 13 December 2026. This file collects the results of the mesoscale work in one place:
 the model checks, the Ti-Zr-Nb lattice results, the scaling tests, and the validation against
 compression tests of printed Ti-6Al-4V lattices. The README holds the same numbers with the
 commands that produce them; figures and data are in `examples/meso_results/` and
@@ -22,9 +22,12 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   a 2×2×2 block collapses the same way, so the single periodic cell is not the cause. No single
   break strain fits both gyroids (G30 wants ≈ 0.13, G45 ≈ 0.19), and neither friction between
   broken pieces, the measured (thinner) printed wall, nor cell-to-cell density variation fixes it;
-  density variation makes the collapse earlier. Still running: a finite 5×5×5 cube. Untested: a
-  stress-state-dependent failure strain.
-- **Five LAMMPS bugs were found and patched** (`patches/lammps-bpm-hybrid-history.patch`); one
+  density variation makes the collapse earlier. A stress-state dependent break strain (new bond
+  keyword) fitted on G45 matches it almost exactly but makes G30, P30 and P45 collapse too late:
+  the bond model sees the same local state where both gyroids crack. Still running: a finite
+  5×5×5 cube.
+- **Five LAMMPS bugs were found and patched**, and two bond keywords added
+  (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
 
 ## 1. The model and its convergence
@@ -288,7 +291,46 @@ field, correlation length 0.5 cell; per-cell density spread ±6–8 % at 0.09–
   periodic block: the weakest region sets the collapse. A finite 5×5×5 cube, uniform and with
   scatter 0.09, is running (stage 2) to check whether free sides and grips change this.
 
-### 5.9 What this means for predictions
+### 5.9 Stress-state dependent break strain
+
+Real metals stretch further before cracking in shear or compression than in tension (Johnson–Cook
+type failure loci), and G45 wants a higher break strain than G30. The patch adds the bond keyword
+`break/triax D REF` (`meso_tpms.py --break-triax D REF`): a stretched bond breaks at
+ε_c·exp(−D(η − REF)), kept within 0.5–2.5× ε_c, with η = d / max(e, ε_c/2), e the bond strain and
+d the local dilatation from the per-atom bond volumes of the Poisson-ratio term. η is 1 under
+hydrostatic tension, about 0.06 in the tension bar at failure and 0 in shear.
+
+- **Calibration kept.** REF = 0.058, the median η of the first broken bonds in the tension bar. With
+  D = 12 the bar still fails at 9.6 % (9.9 % at D = 0).
+- **No side effects at D = 0.** The tension bar and the G30 and G45 cells reproduce the runs without
+  the keyword: identical failure strain, stress within 0.07 % of the peak before failure.
+- **Fitted on G45, blind on the rest** (res 10 gyroids, res 14 primitives, tension only, ε_c 0.125):
+
+| | Peak (MPa) | At peak | Below 90 % | Below 70 % | Stress at 14.5 % |
+|---|---|---|---|---|---|
+| G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | 296 |
+| G45, D = 0 | 436 | 5.2 % | 7.5 % | 9.8 % | 191 |
+| G45, D = 6 | 445 | 6.5 % | 9.4 % | 11.6 % | 183 |
+| G45, D = 12 (fitted) | 445 | 7.1 % | 11.9 % | 14.3 % | 293 |
+| G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | 160 |
+| G30, D = 12 (blind) | 254 | 5.8 % | 10.4 % | > 15 % | 207 |
+| P30 test | 221 | 5.3 % | 9.1 % | 10.5 % | 103 |
+| P30, D = 12 (blind) | 239 | 8.5 % | 12.5 % | > 15 % | 200 |
+| P45 test (ends at 6.7 %) | 400 | 5.6 % | | | |
+| P45, D = 12 (blind) | 462 | 9.3 % | 13.6 % | > 15 % | 399 |
+
+- **G45 is matched almost exactly**, and every blind case gets worse: G30, P30 and P45 collapse too
+  late, P45 peaks at 9.3 % against 5.6 %. Peaks move by under 2 %.
+- **Why.** Measured with the bond volumes the rule uses, the first cracks in G30 and G45 both form at
+  η ≈ 0 (G45: −0.03 to 0 at 4–8 % strain; G30: −0.01 to +0.01 at 5–9 %), against 0.058 in the
+  tension bar. The rule cannot tell the gyroids apart, so delaying G45 delays the others. An
+  earlier OVITO estimate from first neighbours only had suggested G30 cracks in a more tensile state.
+- **So the G45 late collapse is not a stress-state effect this bond model can resolve.** A
+  per-particle stress triaxiality from the bond forces would be a finer measure; D itself should
+  come from coupons in shear or notched tension, not from a lattice.
+- Figure: `figures/checks_triax.png`; curves in `figures/triax_curves/`.
+
+### 5.10 What this means for predictions
 
 | Quantity | Status |
 |---|---|
@@ -296,7 +338,7 @@ field, correlation length 0.5 cell; per-cell density spread ±6–8 % at 0.09–
 | Yield | About 10–25 % conservative |
 | Plateau | Needs the real bulk hardening of the printed material |
 | Peak stress | Within about 10 % with hardening near 1 GPa and a calibrated `--break-strain` |
-| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early; no break strain, friction, printed wall thickness or cell-to-cell density variation fixes G45 |
+| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early; no break strain, friction, printed wall thickness, cell-to-cell density variation or stress-state dependent break strain fixes G45 without spoiling the other lattices |
 | Thin LPBF walls | Need their real load-bearing thickness (`--thickness-offset`, µCT), not the weighed density |
 
 ## 6. LAMMPS bugs found and patched
@@ -329,9 +371,10 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 - **G45 early collapse.** Ruled out: periodic block size, break strain, friction, measured wall
   thickness, and cell-to-cell density variation in a periodic block, which makes it worse
   (sections 5.5–5.8). The measured wall scatter (SD 0.032 mm) is below one particle spacing even
-  at res 20, so `--density-scatter` models it as a smooth density field. Still open: (1) a finite
-  5×5×5 cube, uniform and with scatter, now running (about a day); (2) a failure strain that depends on stress triaxiality, which the bond model cannot
-  express without a new bond style; (3) a µCT scan of a G45 specimen, if one becomes available.
+  at res 20, so `--density-scatter` models it as a smooth density field. A stress-state
+  dependent break strain fits G45 but not G30, P30 or P45 (section 5.9). Still open: (1) a finite
+  5×5×5 cube, uniform and with scatter, now running; (2) a per-particle stress triaxiality and
+  coupon data (shear, notched tension) to calibrate it; (3) a µCT scan of a G45 specimen.
 - **Post-collapse level.** Cracks open rather than close: contacts carry under 10 % of the stress
   at 15 %, so friction (`--friction`, now available) does not restore the tests' residual load.
 - **Resume spread.** With bond breaking, a resumed run departs from an uninterrupted one once

@@ -36,7 +36,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/meso_proof_hardening.sh`, `examples/meso_proof_hardening_analyze.py` | Hardening test: does yield or hardening / yield set the primitive network's collapse? |
 | [`FINDINGS.md`](FINDINGS.md) | All findings so far in one place: model checks, Ti-Zr-Nb moduli, scaling, Ti-6Al-4V validation, LAMMPS bugs, open questions |
 | `examples/validation/ti64_tpms/` | Open LPBF Ti-6Al-4V TPMS compression data (two Mendeley Data sets, CC BY 4.0) as clean CSVs, for validation |
-| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI), and the `break/compression no` bond keyword (`--break-tension-only`) |
+| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI), and the bond keywords `break/compression no` (`--break-tension-only`) and `break/triax` (`--break-triax`) |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -772,6 +772,47 @@ with `checks.py` and `hardening_sensitivity.py`.
 
    ![Density scatter](examples/validation/ti64_tpms/figures/checks_scatter.png)
 
+10. **A stress-state dependent break strain fits G45 but not the others.**
+    - Idea: G45 wants a break strain of about 0.19 and G30 about 0.13 (item 7). Real metals stretch
+      further before cracking in shear or compression than in tension (Johnson–Cook failure loci).
+      The patch adds `break/triax D REF` (`--break-triax D REF`): a stretched bond breaks at
+      ε_c·exp(−D(η − REF)), η = local dilatation / bond strain (0.5–2.5× ε_c). REF = 0.058 is η at
+      failure in the calibration tension bar, which therefore still fails at 9.6 % (9.9 % before).
+    - With D = 0 the tension bar and the G30 and G45 cells reproduce the runs without the keyword.
+    - D fitted on G45 (6 and 12), then G30, P30 and P45 run blind at D = 12 (res 10 / 14, tension
+      only, ε_c 0.125, 1 GPa):
+
+      | | Peak (MPa) | At peak | Below 90 % | Below 70 % | Stress at 14.5 % |
+      |---|---|---|---|---|---|
+      | G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | 296 |
+      | G45, D = 0 | 436 | 5.2 % | 7.5 % | 9.8 % | 191 |
+      | G45, D = 6 | 445 | 6.5 % | 9.4 % | 11.6 % | 183 |
+      | G45, D = 12 (fitted) | 445 | 7.1 % | 11.9 % | 14.3 % | 293 |
+      | G30 test | 243 | 5.3 % | 8.9 % | 10.6 % | 160 |
+      | G30, D = 0 | 254 | 6.0 % | 8.4 % | 10.4 % | |
+      | G30, D = 12 (blind) | 254 | 5.8 % | 10.4 % | > 15 % | 207 |
+      | P30 test | 221 | 5.3 % | 9.1 % | 10.5 % | 103 |
+      | P30, D = 0 | 241 | 6.9 % | 10.7 % | 11.8 % | 15 |
+      | P30, D = 12 (blind) | 239 | 8.5 % | 12.5 % | > 15 % | 200 |
+      | P45 test (ends at 6.7 %) | 400 | 5.6 % | | | |
+      | P45, D = 0 | 457 | 6.3 % | 9.4 % | 11.2 % | 92 |
+      | P45, D = 12 (blind) | 462 | 9.3 % | 13.6 % | > 15 % | 399 |
+
+    - **G45 is matched almost exactly**: peak strain, both drops and the stress at 14.5 %.
+    - **Every blind case gets worse.** G30, P30 and P45 now collapse too late; P45 peaks at 9.3 %
+      against 5.6 %. Peaks barely move (within 2 %).
+    - **Why:** measured with the same bond volumes, the first cracks in G30 and G45 form at the same
+      local state (η ≈ 0, below the tension bar's 0.058). The rule cannot tell the two gyroids
+      apart, so whatever delays G45 delays the others too. An earlier OVITO estimate (first
+      neighbours only) had suggested G30 cracks in a more tensile state; with the second-neighbour
+      bonds included, it does not.
+    - **So the G45 late collapse is not a stress-state effect the bond model can see.** The option
+      stays available (off by default); calibrating D needs coupons in shear or notched tension, not
+      a lattice. A per-particle stress triaxiality from the bond forces would be the next step.
+    - Figure: `figures/checks_triax.png`; curves in `figures/triax_curves/`.
+
+    ![Stress-state dependent break strain](examples/validation/ti64_tpms/figures/checks_triax.png)
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
@@ -781,7 +822,8 @@ with `checks.py` and `hardening_sensitivity.py`.
 - Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
   layer collapse) but collapses early. The periodic cell matches the G30 and P30 collapse
   (G30 with `--break-tension-only`); the denser G45 cell still collapses early, and neither the
-  break strain, friction, the printed wall thickness nor cell-to-cell density variation fixes it.
+  break strain, friction, the printed wall thickness, cell-to-cell density variation nor a
+  stress-state dependent break strain fixes it without spoiling the other lattices.
 - Thin LPBF walls need their real, load-bearing thickness (`--thickness-offset`, a µCT scan),
   not the weighed density.
 
@@ -899,6 +941,9 @@ LAMMPS:
   `break/compression no`: only stretched bonds break. Upstream LAMMPS breaks a bond when
   |strain| > ε_c, so compressed bonds break too, and its smoothing weakens them as they approach
   −ε_c.
+- `--break-triax D REF` (with `--break-strain` and `--nu` other than 0.25) uses the bond keyword
+  `break/triax` the patch adds: a stress-state dependent break strain (validation item 10).
+  Restart files written with and without it are not interchangeable.
 - `--friction MU` (with `--rebuild`) gives broken pieces Coulomb friction where they touch. The
   default contact (`pair_style bpm/spring`) is a frictionless repulsion, so a cracked layer slides
   freely. With `--friction` the input uses `pair_style granular`: the same normal spring and
