@@ -62,3 +62,30 @@ strain (0–0.2), with the model curve drawn live against the test mean. Rendere
 - **Poisson's ratio:** the model is only barely auxetic (−0.003 to −0.009), against −0.03 to
   −0.05 in the test after 4 %. The test scatter is large (SD about 0.07), but the mean difference
   is a factor of 5–10.
+
+## The as-designed geometry
+
+To separate the printed geometry from the model's own kinematics, the designed base shape was
+voxelized (`stl_vox.py`, 40 µm), scaled 1.18× to the printed size (`--voxel-size 47.2`), and run
+to 6 % with the same settings and `--res 4` (267,871 particles, ρ 0.331 against 0.384 for the scan).
+
+| Strain | Design (MPa) | Scan (MPa) | Test (MPa) | Design ν (x / y) | Scan ν (x / y) | Test ν |
+|---|---|---|---|---|---|---|
+| 1 % | 39 | 50 | 22 ± 13 | −0.064 / −0.062 | −0.008 / −0.004 | −0.12 |
+| 2 % | 43 | 56 | 46 ± 7 | −0.032 / −0.029 | −0.004 / −0.003 | −0.08 |
+| 4 % | 48 | 63 | 59 ± 3 | −0.019 / −0.016 | −0.004 / −0.002 | −0.04 |
+| 6 % | 49 | 67 | 66 ± 3 | −0.014 / −0.011 | −0.003 / −0.002 | −0.03 |
+
+- **Stress:** the design is 25–30 % below the test after 2 %. The scan, which carries the printed
+  extra metal (ρ 0.384 against 0.331), matches it. For strength the scan is what to model.
+- **Poisson's ratio:** the design is clearly auxetic at the start (−0.07 to −0.08 at 0.5 %, the
+  test's −0.12 at 1 % has a large scatter), so the bonded-particle model can produce the hinge
+  rotation. The scan model loses most of it, so the printed geometry, as imaged and thresholded
+  at 23 µm, is what removes it. Joints thickened by the print, or by blurring and the threshold,
+  are the likely cause.
+- **Both decay too fast:** by 4–6 % the design is at −0.01 to −0.02 against the test's −0.03 to
+  −0.04. Once the joints yield, the model rotates them less than the real lattice. The struts are
+  only 2–3 particles thick at `--res 4`, which limits how well plastic bending is resolved.
+
+**Open questions:** a threshold sweep on the scan (does ν come back with thinner joints at the
+same measured density?) and a `--res 6` run on the design (does ν keep its value after yield?).
