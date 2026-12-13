@@ -40,6 +40,12 @@ The model has 296,817 particles, ρ 0.384, and ran in 4.3 h on 2 MPI ranks.
 
 ![comparison](figures/auxetic_compare.png)
 
+![compression of the scan model](figures/compression_scan_res4.gif)
+
+Animation (`figures/compression_scan_res4.mp4`, `.gif`): particles coloured by OVITO's atomic shear
+strain (0–0.2), with the model curve drawn live against the test mean. Rendered with
+`examples/meso_render_ovito.py RUN --stress-scale 190000 --vmax 0.2 --reference test.csv --gif`.
+
 | Strain | Model (MPa) | Test (MPa, mean ± SD) | Model ν (inner, x / y) | Test ν |
 |---|---|---|---|---|
 | 2 % | 56 | 46 ± 7 | −0.004 / −0.003 | −0.08 |
