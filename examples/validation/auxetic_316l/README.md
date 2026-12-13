@@ -1,0 +1,58 @@
+# Validation from an XCT scan: 316L 3D re-entrant (auxetic) lattice
+
+Source: *Experiments and Numerical Modeling of Dynamic Compressive Response in Auxetic Lattices 3D
+Printed from 316L Stainless Steel*, Zenodo record 21704689, CC BY 4.0. The scan and test files are
+not copied here. Download them from Zenodo (the 3DINVH XCT volume is 2.8 GB).
+
+The model is built straight from the XCT scan of the printed 3DINVH specimen, which is a 3D
+re-entrant honeycomb. It is then compressed like the quasi-static test. No property is fitted to
+the lattice test. The 316L bulk values are assumed: E 190 GPa, ν 0.3, σ_y 500 MPa, linear
+hardening 1.1 GPa. Bonds do not break.
+
+## Files
+
+| File | Content |
+|---|---|
+| `prep_scan.py` | XCT raw volume (11.5 µm) to a 23 µm NumPy image: block mean, largest piece, crop, end plates cut flat. |
+| `stl_vox.py` | Voxelizes the designed base shape (`3DINVH_baseShape.stl`) and measures strut thickness. |
+| `inner_nu.py` | Poisson's ratio of the inner region from a run's `tpms.dump`, as a bulk fit and as a DIC-like face window. |
+| `compare.py` | Model against the quasi-static test: stress–strain and Poisson's ratio. Writes `figures/auxetic_compare.png` and `.csv`. |
+
+## Steps
+
+```bash
+python3 prep_scan.py 3DINVH_11d5um_8bit_1363x1476x1392.raw scan_23um.npy
+python3 ../../../meso_tpms.py build --voxels scan_23um.npy --voxel-size 23 --voxel-order yzx --res 4 \
+    --nu 0.3 --E-s 190 --yield-stress 0.5 --hardening 1.1 --rebuild \
+    --erate 2e-4 --strain 0.15 --out-every 0.0005 --dump-every 0.005 --checkpoint 0.01 --out scan_res4
+(cd scan_res4 && mpirun -np 2 lmp -in in.compress -log log.lammps)
+python3 inner_nu.py scan_res4/tpms.dump > scan_res4/nu.txt
+python3 compare.py ZENODO_DIR scan=scan_res4
+```
+
+The scan is loaded along its y axis (the end plates), so `--voxel-order yzx` turns it into model z.
+The model has 296,817 particles, ρ 0.384, and ran in 4.3 h on 2 MPI ranks.
+
+**Resolution check:** a 4.6 mm cube from the interior, elastic. E* is 5.6 / 5.9 / 5.9 GPa at
+`--res` 4 / 6 / 8, so `--res 4` (FCC cubic cells of 0.25 mm) is converged for stiffness.
+
+## Results (scan model, `--res 4`)
+
+![comparison](figures/auxetic_compare.png)
+
+| Strain | Model (MPa) | Test (MPa, mean ± SD) | Model ν (inner, x / y) | Test ν |
+|---|---|---|---|---|
+| 2 % | 56 | 46 ± 7 | −0.004 / −0.003 | −0.08 |
+| 4 % | 63 | 59 ± 3 | −0.004 / −0.002 | −0.04 |
+| 6 % | 67 | 66 ± 3 | −0.003 / −0.002 | −0.03 |
+| 10 % | 62 | 78 ± 4 | −0.006 / −0.003 | −0.03 |
+| 15 % | 61 | 86 ± 4 | −0.009 / −0.005 | −0.03 |
+
+- **Stress up to 6 %:** within the test scatter. Below 2 % the test is soft and concave, which looks
+  like seating and machine compliance; its strain is not corrected.
+- **After 6 %:** the test keeps hardening, but the model softens slightly. The model collapses
+  layer by layer: at 15 % three slabs carry 25–31 % local strain while the slabs next to the
+  grips carry 2–7 %.
+- **Poisson's ratio:** the model is only barely auxetic (−0.003 to −0.009), against −0.03 to
+  −0.05 in the test after 4 %. The test scatter is large (SD about 0.07), but the mean difference
+  is a factor of 5–10.
