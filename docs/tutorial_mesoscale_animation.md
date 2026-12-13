@@ -256,6 +256,17 @@ Options:
 - `--cmap` sets the colour map: `rainbow`, `viridis`, `hot` or `jet`.
 - `--background dark` gives a dark grey background.
 - `--no-ao` and a lower `--aa` give faster drafts.
+- `--reference CSV` draws a measured curve in the inset (columns `strain` as a fraction and
+  `stress_MPa`), labelled by `--reference-label`. For the Ti-6Al-4V validation,
+  `examples/validation/ti64_tpms/checks.py WORKDIR` writes the tests, corrected for machine
+  compliance, to `WORKDIR/test_corrected/A_*.csv`; copies are in
+  `examples/validation/ti64_tpms/figures/test_corrected/`:
+
+  ```
+  python3 examples/meso_render_ovito.py RUN_DIR --cracks --stress-scale 121351 \
+      --reference examples/validation/ti64_tpms/figures/test_corrected/A_G30.csv \
+      --reference-label "test (LPBF Ti-6Al-4V)"
+  ```
 
 On 4 CPU cores a 1280 × 720 frame of 46,000 particles takes about 5 s, so a 75-frame video takes
 about 7 min.

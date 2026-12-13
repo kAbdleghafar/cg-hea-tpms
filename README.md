@@ -619,8 +619,9 @@ with `checks.py` and `hardening_sensitivity.py`.
    |---|---|
    | ![G30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_G30_ovito.gif) | ![P30 finite block](examples/validation/ti64_tpms/figures/fracture_FB_P30_ovito.gif) |
 
-   Rendered with OVITO (`examples/meso_render_ovito.py --cracks`). Magenta: particles that lost
-   at least a third of their bonds. MP4 versions are in `figures/` (`*_ovito.mp4`); the earlier
+   Rendered with OVITO (`examples/meso_render_ovito.py --cracks --reference`). Magenta: particles
+   that lost at least a third of their bonds. The inset shows the simulation (red) over the test
+   (blue, corrected for machine compliance). MP4 versions are in `figures/` (`*_ovito.mp4`); the earlier
    matplotlib renders, with cracks in violet, are `fracture_FB_G30.mp4` and `fracture_FB_P30.mp4`.
 6. **Bonds also broke in compression; `--break-tension-only` stops that.**
    - Upstream LAMMPS `bpm/spring` and `bpm/spring/plastic` break a bond when |strain| > ε_c, so a

@@ -25,7 +25,8 @@ periodic single cells keep hardening?
 (o) Cell-to-cell density scatter: 2x2x2 periodic blocks at res 10, tension only (SC9_, SC9S2_, SC18_G45;
     SC10_G30) against the uniform block T2_G45 and the cells T1R_: checks_scatter.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
-the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv.
+the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv, and
+the corrected test curves to WORKDIR/test_corrected/A_*.csv (for examples/meso_render_ovito.py --reference).
 """
 import argparse, csv, json, os, sys
 
@@ -82,6 +83,12 @@ def main():
             inv.append(1 / exp["E"] - 1 / (np.polyfit(el[m], sl[m], 1)[0] / E_red * a.bulk_E))
     C = float(np.mean(inv))
     test = {k: (em - exp["e0"] - C * sm, sm, exp) for k, (em, sm, exp) in tests.items()}
+    tdir = os.path.join(a.workdir, "test_corrected")      # for meso_render_ovito.py --reference
+    os.makedirs(tdir, exist_ok=True)
+    for k, (et, st, _) in test.items():
+        keep = np.r_[True, np.diff(np.floor(et / 2e-4)) != 0]   # about one point per 0.02 % strain
+        np.savetxt(os.path.join(tdir, f"A_{k}.csv"), np.column_stack([et[keep], st[keep]]), delimiter=",",
+                   fmt=["%.6f", "%.3f"], header="strain,stress_MPa", comments="")
 
     def run(lab):
         el, sl = compare.run_curve(os.path.join(runs, lab))

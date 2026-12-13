@@ -18,6 +18,11 @@ Pipeline (the same steps as in the OVITO desktop program):
     apt install mesa-vulkan-drivers         # software Vulkan driver, if the machine has no GPU
     python3 examples/meso_render_ovito.py RUN_DIR --cracks --stress-scale 121351 --out G30
     python3 examples/meso_render_ovito.py RUN_DIR --preview 40        # one frame, OUT_preview.png
+    python3 examples/meso_render_ovito.py RUN_DIR ... --reference test.csv --reference-label "test"
+
+--reference draws a measured curve (CSV: strain as a fraction, stress_MPa) in the inset next to
+the simulation, e.g. the compliance-corrected Ti-6Al-4V tests that
+examples/validation/ti64_tpms/checks.py writes to WORKDIR/test_corrected/.
 
 The camera is fixed from the first frame, so the view does not jump when fragments fly off.
 Frames go to OUT_ovito_frames/ and are encoded with ffmpeg (mp4, optional gif).
@@ -87,7 +92,7 @@ def camera(vp, size, zoom, shift, pos0):
     vp.camera_pos = tuple(target - d * dist + right * shift * 2 * half_w)
 
 
-def inset(path, eps, sig, e_now, s_now, emax, sunit, no_values, w, h, dark):
+def inset(path, eps, sig, e_now, s_now, emax, sunit, no_values, w, h, dark, ref=None, ref_label="test"):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -96,12 +101,22 @@ def inset(path, eps, sig, e_now, s_now, emax, sunit, no_values, w, h, dark):
     fig.patch.set_alpha(0)
     ax = fig.add_axes([0.2, 0.2, 0.76, 0.74])
     ax.patch.set_alpha(0)
+    top = sig.max()
+    if ref is not None:                                   # measured curve, drawn in full from the start
+        er, sr = ref
+        mr = er <= emax
+        ax.plot(100 * er[mr], sr[mr], color="#1f77b4", lw=3.2, alpha=0.45, solid_capstyle="round")
+        top = max(top, sr[mr].max())
     ax.plot(100 * eps, sig, color=dim, lw=1.2)
     m = eps <= e_now + 1e-12
     ax.plot(100 * eps[m], sig[m], color="#d62728", lw=2.2)
     ax.plot([100 * e_now], [s_now], "o", color="#d62728", ms=6)
+    if ref is not None:
+        from matplotlib.lines import Line2D
+        ax.legend([Line2D([], [], color="#d62728", lw=2.2), Line2D([], [], color="#1f77b4", lw=3.2, alpha=0.45)],
+                  ["simulation", ref_label], loc="upper right", fontsize=9, frameon=False, labelcolor=fg)
     ax.set_xlim(0, 100 * emax)
-    ax.set_ylim(min(0, sig.min()), sig.max() * 1.12)
+    ax.set_ylim(min(0, sig.min()), top * (1.25 if ref is not None else 1.12))
     ax.set_xlabel("strain (%)", color=fg, fontsize=11)
     ax.set_ylabel("stress" if no_values else f"stress ({sunit})", color=fg, fontsize=11)
     ax.tick_params(colors=fg, labelsize=9)
@@ -137,6 +152,9 @@ def main(argv=None):
     p.add_argument("--cracks", action="store_true", help="colour particles that lost >= 1/3 of their bonds")
     p.add_argument("--keep-free", action="store_true", help="keep particles with no bonds left")
     p.add_argument("--no-inset", action="store_true", help="no stress-strain inset")
+    p.add_argument("--reference", metavar="CSV",
+                   help="measured curve to draw in the inset: CSV with columns strain (fraction), stress_MPa")
+    p.add_argument("--reference-label", default="test", help="legend label of --reference (test)")
     p.add_argument("--no-values", action="store_true", help="hide stress values")
     p.add_argument("--stress-scale", type=float,
                    help="MPa per unit E_s, for runs without units in meso.json")
@@ -169,6 +187,10 @@ def main(argv=None):
     ss = np.loadtxt(os.path.join(a.run, "stress_strain.txt"), comments="#", ndmin=2)
     steps_ss, eps_ss, sig_ss = ss[:, 0], ss[:, 1], ss[:, 2] * scale
     emax = meta.get("strain", eps_ss.max())
+    ref = None
+    if a.reference:
+        r = np.loadtxt(a.reference, delimiter=",", skiprows=1, ndmin=2)
+        ref = (r[:, 0], r[:, 1])
     title, subtitle = default_titles(meta)
     title = (a.title or title).replace(": mesoscale compression", "")
     subtitle = a.subtitle or subtitle
@@ -240,7 +262,8 @@ def main(argv=None):
         vp.render_image(size=(W, H), frame=fr, filename=tmp, background=bg, renderer=renderer)
         img = Image.open(tmp).convert("RGBA")
         if not a.no_inset:
-            inset(tmp_inset, eps_ss, sig_ss, e_now, s_now, emax, sunit, a.no_values, iw, ih, dark)
+            inset(tmp_inset, eps_ss, sig_ss, e_now, s_now, emax, sunit, a.no_values, iw, ih, dark,
+                  ref, a.reference_label)
             img.alpha_composite(Image.open(tmp_inset), (W - iw - int(0.015 * W), H - ih - int(0.03 * H)))
         name = out + "_preview.png" if a.preview is not None else os.path.join(fdir, f"f{k:04d}.png")
         img.convert("RGB").save(name)
