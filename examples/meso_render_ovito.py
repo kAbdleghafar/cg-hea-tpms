@@ -185,6 +185,8 @@ def main(argv=None):
     if a.stress_scale:
         scale, sunit = a.stress_scale, "MPa"
     ss = np.loadtxt(os.path.join(a.run, "stress_strain.txt"), comments="#", ndmin=2)
+    if len(ss) > 1 and ss[0, 0] == 0:                     # step-0 row: settling transient before loading
+        ss = ss[1:]
     steps_ss, eps_ss, sig_ss = ss[:, 0], ss[:, 1], ss[:, 2] * scale
     emax = meta.get("strain", eps_ss.max())
     ref = None
