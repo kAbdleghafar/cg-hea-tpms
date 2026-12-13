@@ -546,12 +546,13 @@ run             ${{nsteps}}
 def resume_input(txt, cells, tension, periodic=True):
     """in.resume: continue a run from its newest checkpoint (restart.<step>). Bonds, their stored rest
     lengths (BPM bond history), velocities, groups and styles come from the restart file; bond coefficients
-    are given again (restart files miss those of bpm/spring under bond_style hybrid); output is appended.
+    are given again (restart files miss those of bpm/spring under bond_style hybrid); output is appended
+    and checkpoints keep being written (restart line of in.compress kept).
     Periodic: the original box is written in, and fix deform keeps the original engineering strain rate.
     Finite block: the grip gap, band and reference values come from resume.vars, written by in.compress;
     the top grip keeps moving at its original speed."""
     keep, skip = [], ("units", "dimension", "boundary", "atom_style", "special_bonds", "bond_style",
-                      "pair_style", "pair_coeff", "timestep", "restart")
+                      "pair_style", "pair_coeff", "timestep")
     once = ("zB", "zT", "Lg", "H", "zM1", "zM2", "rxy0", "d0", "d0f")      # finite block: from resume.vars
     for line in txt.splitlines():
         w = line.split()

@@ -927,6 +927,9 @@ class TestMesoPredict(unittest.TestCase):
             self.assertEqual(res.count("bond_coeff"), txt.count("bond_coeff"))   # bpm/spring coeffs not in restarts
             self.assertIn("append stress_strain.txt", res)
             self.assertIn("run             ${nsteps} upto", res)
+            # a resumed run keeps writing checkpoints, so a second interruption does not lose its progress
+            self.assertIn(f"restart         {m['checkpoint_steps']} restart.*", res)
+            self.assertLess(res.index("restart         "), res.index("run             ${nsteps} upto"))
             # trim_outputs drops rows and dump frames at or after the checkpoint step
             with open(os.path.join(d, "r", "stress_strain.txt"), "w") as f:
                 f.write("# h\n# step strain\n0 0\n100 0.1\n200 0.2\n300 0.3\n")
