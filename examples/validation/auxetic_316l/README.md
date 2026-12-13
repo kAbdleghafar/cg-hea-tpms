@@ -87,5 +87,38 @@ to 6 % with the same settings and `--res 4` (267,871 particles, ρ 0.331 against
   −0.04. Once the joints yield, the model rotates them less than the real lattice. The struts are
   only 2–3 particles thick at `--res 4`, which limits how well plastic bending is resolved.
 
-**Open questions:** a threshold sweep on the scan (does ν come back with thinner joints at the
-same measured density?) and a `--res 6` run on the design (does ν keep its value after yield?).
+## Threshold sweep: thickness or shape?
+
+The scan's grey values have an air peak at about 88 and a metal peak at about 170. The halfway
+value, 129, puts the surface where it is, so the threshold of 124 used above is the physical
+choice (surfaces about 4 µm outward). Two thinner versions were built with `--threshold`, run to
+4 % strain:
+
+| Threshold | Surfaces moved (per side) | ρ | Stress at 2 / 4 % (MPa) | ν at 1 % / 2 % inner strain (x / y) |
+|---|---|---|---|---|
+| 124 (scan) | +4 µm | 0.384 | 56 / 63 | −0.008 / −0.004, −0.004 / −0.003 |
+| 145 | −17 µm | 0.342 | 44 / 50 | −0.031 / −0.034, −0.023 / −0.024 |
+| 155 | −34 µm | 0.304 | 29 / 32 | see below |
+| design (`--res 4`) | — | 0.331 | 43 / 48 | −0.064 / −0.062, −0.032 / −0.029 |
+| test | — | — | 46 / 59 | −0.12, −0.08 |
+
+![threshold sweep](figures/auxetic_sweep.png)
+
+- **At the same density the scan behaves like the design.** Threshold 145 brings the scan to the
+  design's density. Its stress curve and its Poisson's ratio then lie on the design's (bulk ν −0.03
+  to −0.02 at 1–2.5 % inner strain). The printed joint shape is not what removes the auxetic
+  response in the model; the amount of metal is.
+- **ν is very sensitive to wall thickness.** Moving every surface by about 20 µm takes it from
+  −0.025 to −0.003.
+- **Threshold 155 is not usable for ν:** its thinned end layers next to the grips collapse first
+  (5–7 % local strain against 1–2 % in the middle), so the inner region strains only 1.1 % and the
+  ratio of two small strains is noisy.
+- **What this leaves:** at its true thickness the model is stiff in the joints compared with the
+  real lattice. At design thickness it is auxetic but too weak. One explanation that fits both:
+  part of the imaged wall does not carry bending. Partly fused powder on the surface counts as
+  metal in the XCT but adds little stiffness, and 17 µm per side is about half a powder grain.
+  Then the struts would be effectively thinner, and the strength would come from a higher yield
+  stress than the assumed 500 MPa. This is a hypothesis; the runs here do not prove it.
+
+**Still running:** the design at `--res 6` (are 2–3 particles across a strut enough for ν after
+yield?).

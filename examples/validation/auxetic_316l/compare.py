@@ -33,7 +33,7 @@ for r in a.runs:
     runs.append((lab, ss[:, 1], ss[:, 2] * E_S_MPA, -nu[:, 1], nu[:, 2], nu[:, 3]))
 
 INK, MUTED = "#1f2328", "#6e7781"
-COLORS = ["#2a6fdb", "#e07b00", "#1a9e77"]          # fixed order: scan, design, ...
+COLORS = ["#2a6fdb", "#e07b00", "#1a9e77", "#8250df"]          # fixed order: scan, design, ...
 fig, ax = plt.subplots(1, 2, figsize=(10, 4), constrained_layout=True)
 for x in ax:
     x.spines[["top", "right"]].set_visible(False)
