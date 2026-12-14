@@ -57,7 +57,7 @@ ax[1].set(xlim=(0, 100 * max(r[3].max() for r in runs) + 0.5), ylim=(-0.25, 0.15
           ylabel="Poisson's ratio", title="Poisson's ratio of the inner region")
 ax[0].legend(frameon=False, fontsize=8)
 ax[1].legend(frameon=False, fontsize=8, ncol=2)
-fig.text(0.01, -0.03, "Model: no bond breaking; assumed 316L: E 190 GPa, ν 0.3, σy 500 MPa, H 1.1 GPa. "
+fig.text(0.01, -0.03, "Model: no bond breaking; assumed 316L: E 190 GPa, ν 0.3, σy 500 MPa, hardening H 1.1 GPa unless labelled. "
          "Test strain is not compliance-corrected.", fontsize=7.5, color=MUTED)
 fig.savefig(a.out + ".png", dpi=150, bbox_inches="tight")
 

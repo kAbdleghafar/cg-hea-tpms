@@ -179,5 +179,47 @@ Poisson's ratio of the inner region (x / y), interpolated at the same inner axia
     the threshold sweep: part of the imaged metal carries load in the model but not in the real
     lattice. The threshold-145 comparison above used the under-filled `--res 4` design, so it
     is not the clean test; the scan at threshold 145 and `--res 6` would be.
-  - Running: the `--res 4` scan with hardening 2.5 and 4 GPa (against 1.1 GPa above), to 15 %,
-    to see whether stronger hardening removes the softening and layer collapse after 6 %.
+
+## Hardening: is the softening after 6 % a material effect?
+
+The `--res 4` scan was run again to 15 % with linear hardening 2.5 and 4 GPa instead of 1.1 GPa
+(4.7 h each on 2 MPI ranks). Everything else is unchanged.
+
+| Strain | H 1.1 GPa (MPa) | H 2.5 GPa (MPa) | H 4 GPa (MPa) | Test (MPa) |
+|---|---|---|---|---|
+| 2 % | 56 | 59 | 60 | 46 ± 7 |
+| 4 % | 63 | 70 | 76 | 59 ± 3 |
+| 6 % | 67 | 78 | 87 | 66 ± 3 |
+| 8 % | 66 | 80 | 92 | 72 ± 3 |
+| 10 % | 62 | 76 | 90 | 78 ± 4 |
+| 15 % | 61 | 72 | 82 | 86 ± 4 |
+| Peak | 67 at 6.4 % | 80 at 7.6 % | 92 at 8.4 % | none (keeps rising) |
+
+Local axial strain of the 13 slab gaps along the loading axis at 14.6 % (the end gaps are next to
+the grips):
+
+| H | Slab gaps (%) |
+|---|---|
+| 1.1 GPa | 2 · 7 · 14 · **29** · 12 · 9 · **25** · 16 · **31** · 10 · 7 · **20** · 2 |
+| 2.5 GPa | 3 · 8 · 13 · **28** · 14 · 10 · **19** · 16 · **31** · 11 · 8 · **21** · 2 |
+| 4 GPa | 3 · 9 · 13 · **27** · 16 · 11 · **15** · 15 · **31** · 11 · 8 · **22** · 3 |
+
+![hardening](figures/auxetic_hardening.png)
+
+- **Hardening raises the level but not the shape.** Every run peaks and then loses 10–11 % of its
+  peak; stronger hardening only delays the peak (6.4 → 7.6 → 8.4 %). The test never peaks.
+- **The same layers collapse.** At 6 % the slab profile is the same for all three, and at 14.6 %
+  the same four slab gaps carry 15–31 %. Stronger hardening spreads the strain a little (the
+  25 % gap drops to 15 % at 4 GPa) but does not stop the localisation. Which layers collapse is
+  set by the geometry and the model's kinematics, not by the hardening.
+- **No single linear hardening fits.** 1.1 GPa matches up to 6 %, 4 GPa matches at 12–15 % but is
+  30 % too strong at 6–8 %. And at `--res 6` the scan is already 9–11 % stronger than at `--res 4`,
+  so any higher hardening moves the early part further above the test.
+- **ν does not change** (−0.004 to −0.016 at all hardenings, against −0.03 to −0.05 in the test).
+- **So the softening is a structural instability of the model lattice:** a few layers of
+  re-entrant cells fold flat while their neighbours stay nearly elastic. The real lattice spreads
+  the deformation over all layers and keeps hardening. A more realistic, saturating hardening
+  law (Voce type, not available here) hardens more early and less at large strain than a straight
+  line, so it would not stop the collapse either. The open candidates are the same as for
+  ν: the bond model's plastic hinges (central springs, no rotation-dependent hinge) and the extra
+  metal at the joints in the imaged geometry.
