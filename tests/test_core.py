@@ -730,6 +730,28 @@ class TestMesoGeometry(unittest.TestCase):
         self.assertAlmostEqual(mu, 0.4, places=2)                         # E = 2.5 mu = 1 (nu 0.25)
         self.assertEqual(s["packing_seed"], 3)
 
+    def test_shell_packing(self):
+        """--packing shell: a constant-thickness gyroid sheet (thickness from the density), particles at the
+        FCC number density, all centres within t/2 - d/2 of the midsurface, no overlaps; --wall constant
+        cuts FCC sites by the same sheet at the target density."""
+        M = self.M
+        ms = M.MidSurface("gyroid")
+        s0, n0 = ms(ms.P[:50] + 0.03 * ms.n[:50])
+        np.testing.assert_allclose(np.abs(s0), 0.03, atol=2e-3)          # distance along the normal
+        s = M.build("gyroid", "sheet", 0.5, (1, 1, 1), 6, periodic=True, packing="shell", packing_seed=1)
+        self.assertEqual(s["wall"], "constant")
+        self.assertEqual(len(s["pos"]), round(4 * 6**3 * 0.5))
+        sd = np.abs(ms(s["pos"])[0])
+        self.assertLess(sd.max(), s["wall_thickness"] / 2 - s["contact"] / 2 + 0.01 * s["contact"])
+        from scipy.spatial import cKDTree
+        self.assertGreater(cKDTree(s["pos"], boxsize=(1, 1, 1)).query(s["pos"], 2)[0][:, 1].min(),
+                           0.98 * s["contact"])
+        f = M.build("gyroid", "sheet", 0.5, (1, 1, 1), 8, periodic=True, wall="constant")
+        self.assertAlmostEqual(f["density"], 0.5, delta=0.005)
+        self.assertAlmostEqual(f["wall_thickness"], ms.thickness(0.5), delta=0.01)
+        with self.assertRaises(ValueError):
+            M.build("gyroid", "network", 0.5, (1, 1, 1), 6, periodic=True, packing="shell")
+
     def test_fcc_sites_anisotropic(self):
         cube = self.M.fcc_sites(5)
         cube = cube[np.all(cube < [3, 5, 4], axis=1)]
