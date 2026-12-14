@@ -832,10 +832,13 @@ with `checks.py` and `hardening_sensitivity.py`.
     - **So block size and free sides do not explain the late test collapse:** they make it earlier.
       The test platens hold the specimen only by friction. Grips that can slide sideways are the
       next check.
-    - Figure: `figures/checks_finite.png`. Animations: `figures/fracture_F5_G45_ovito.mp4`,
-      `fracture_F5SC9_G45_ovito.mp4`.
+    - Figure: `figures/checks_finite.png`. Animations (OVITO, `--cracks`):
+      `figures/fracture_F5_G45_ovito.mp4` and `fracture_F5SC9_G45_ovito.mp4`, with GIFs. On the
+      side faces the failure shows as a diagonal shear band through the middle layers.
 
     ![Finite 5×5×5 cube](examples/validation/ti64_tpms/figures/checks_finite.png)
+
+    ![Compression of the finite 5×5×5 G45 cube](examples/validation/ti64_tpms/figures/fracture_F5_G45_ovito.gif)
 
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.

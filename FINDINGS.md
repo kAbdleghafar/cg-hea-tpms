@@ -362,7 +362,9 @@ cell-to-cell density scatter 0.09. Each run took about a day in serial.
 - **What this leaves.** Block size and free sides are now ruled out: they make the G45 collapse
   earlier. Clamped grips are an extreme boundary condition. The test platens hold the specimen
   only by friction, and the specimens may slide outward at the ends. Grips free to slide
-  sideways would test this. Figure: `figures/checks_finite.png`.
+  sideways would test this. Figure: `figures/checks_finite.png`; animations
+  `figures/fracture_F5_G45_ovito.mp4` and `fracture_F5SC9_G45_ovito.mp4` (diagonal shear band
+  through the middle layers on the side faces).
 
 ### 5.11 What this means for predictions
 
