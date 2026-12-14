@@ -766,8 +766,7 @@ with `checks.py` and `hardening_sensitivity.py`.
    - **Damage is more localised.** Fewer bonds break overall (94 % left against 90.6 % uniform),
      yet the block collapses sooner: failure concentrates where the walls are weakest.
    - **So cell-to-cell variation does not spread the collapse** in a periodic block: the weakest
-     region decides. Whether this holds in a finite 5×5×5 cube is being run (uniform and scatter
-     0.09); there, a band must cross the whole cube and the grips constrain it.
+     region decides. The finite 5×5×5 cube behaves the same way (item 11).
    - Figure: `figures/checks_scatter.png`.
 
    ![Density scatter](examples/validation/ti64_tpms/figures/checks_scatter.png)
@@ -813,6 +812,31 @@ with `checks.py` and `hardening_sensitivity.py`.
 
     ![Stress-state dependent break strain](examples/validation/ti64_tpms/figures/checks_triax.png)
 
+11. **The finite 5×5×5 cube, the test specimen's size, collapses even earlier.**
+    - Built as the 10 mm test cube: 5×5×5 G45 cells, res 10, 294,909 particles, tension-only
+      breaking, free sides, bonded grips; uniform and with density scatter 0.09.
+
+      | | Peak (MPa) | At peak | Below 90 % | Below 70 % | Stress at 14.5 % |
+      |---|---|---|---|---|---|
+      | G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | 293 |
+      | G45 periodic 2×2×2, uniform | 437 | 5.3 % | 7.5 % | 9.7 % | 197 |
+      | G45 finite 5×5×5, uniform | 425 | 3.8 % | 4.6 % | 4.9 % | 236 |
+      | G45 finite 5×5×5, scatter 0.09 | 400 | 3.2 % | 3.9 % | 4.2 % | 232 |
+
+    - **The peak matches the test; the collapse comes 9 % strain early.** The stress drops
+      suddenly at 4–5 %.
+    - **The clamped grips cause it.** The grips are fixed in all directions, so the end layers
+      cannot spread sideways and the strain gathers in the middle. At 4 % mean strain the middle
+      layers carry 5.4 %, the layers at the grips 2.9 %. Damage starts in the inner cells of the
+      middle layers, not at the free sides.
+    - **So block size and free sides do not explain the late test collapse:** they make it earlier.
+      The test platens hold the specimen only by friction. Grips that can slide sideways are the
+      next check.
+    - Figure: `figures/checks_finite.png`. Animations: `figures/fracture_F5_G45_ovito.mp4`,
+      `fracture_F5SC9_G45_ovito.mp4`.
+
+    ![Finite 5×5×5 cube](examples/validation/ti64_tpms/figures/checks_finite.png)
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
@@ -820,7 +844,7 @@ with `checks.py` and `hardening_sensitivity.py`.
 - Peak stress: within about 10 % with the bulk hardening near 1 GPa and `--break-strain`
   calibrated to the alloy's elongation.
 - Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
-  layer collapse) but collapses early. The periodic cell matches the G30 and P30 collapse
+  layer collapse) but collapses early, the 5×5×5 test cube with clamped grips at 4–5 %. The periodic cell matches the G30 and P30 collapse
   (G30 with `--break-tension-only`); the denser G45 cell still collapses early, and neither the
   break strain, friction, the printed wall thickness, cell-to-cell density variation nor a
   stress-state dependent break strain fixes it without spoiling the other lattices.

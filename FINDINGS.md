@@ -24,8 +24,9 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   broken pieces, the measured (thinner) printed wall, nor cell-to-cell density variation fixes it;
   density variation makes the collapse earlier. A stress-state dependent break strain (new bond
   keyword) fitted on G45 matches it almost exactly but makes G30, P30 and P45 collapse too late:
-  the bond model sees the same local state where both gyroids crack. Still running: a finite
-  5×5×5 cube.
+  the bond model sees the same local state where both gyroids crack. A finite 5×5×5 cube, the
+  test specimen's size, collapses even earlier (below 70 % at 4.9 %): its clamped grips
+  concentrate the strain in the middle layers.
 - **Five LAMMPS bugs were found and patched**, and two bond keywords added
   (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
@@ -288,8 +289,8 @@ field, correlation length 0.5 cell; per-cell density spread ±6–8 % at 0.09–
 - **Damage is more localised.** Fewer bonds break (94 % left against 90.6 %), yet the block
   collapses sooner: failure concentrates where the walls are weakest.
 - **So the answer to "does cell-to-cell variation spread the collapse?" is no**, at least in a
-  periodic block: the weakest region sets the collapse. A finite 5×5×5 cube, uniform and with
-  scatter 0.09, is running (stage 2) to check whether free sides and grips change this.
+  periodic block: the weakest region sets the collapse. The finite 5×5×5 cube (section 5.10)
+  behaves the same way: scatter brings its collapse forward from 4.9 % to 4.2 %.
 
 ### 5.9 Stress-state dependent break strain
 
@@ -330,7 +331,40 @@ hydrostatic tension, about 0.06 in the tension bar at failure and 0 in shear.
   come from coupons in shear or notched tension, not from a lattice.
 - Figure: `figures/checks_triax.png`; curves in `figures/triax_curves/`.
 
-### 5.10 What this means for predictions
+### 5.10 The finite 5×5×5 cube
+
+The test specimen is a 10 mm cube, five G45 cells across. It was modelled as a finite 5×5×5 cube
+(res 10, 294,909 particles, tension-only breaking, free sides, bonded grips), uniform and with
+cell-to-cell density scatter 0.09. Each run took about a day in serial.
+
+| | Peak (MPa) | At peak | Below 90 % | Below 70 % | Stress at 14.5 % | Bonds left |
+|---|---|---|---|---|---|---|
+| G45 test | 425 | 7.3 % | 12.4 % | 14.0 % | 293 | |
+| G45 periodic cell, uniform | 436 | 5.2 % | 7.4 % | 9.8 % | 199 | 90.4 % |
+| G45 periodic 2×2×2, uniform | 437 | 5.3 % | 7.5 % | 9.7 % | 197 | 90.6 % |
+| G45 periodic 2×2×2, scatter 0.09 | 427 | 4.7 % | 6.6 % | 8.0 % | 154 | 94.0 % |
+| G45 finite 5×5×5, uniform | 425 | 3.8 % | 4.6 % | 4.9 % | 236 | 94.2 % |
+| G45 finite 5×5×5, scatter 0.09 | 400 | 3.2 % | 3.9 % | 4.2 % | 232 | 93.6 % |
+
+- **The finite cube collapses earlier, not later.** The peak matches the test (425 MPa uniform),
+  but the stress falls below 70 % at 4.9 % strain, against 9.7 % in a periodic block and 14.0 % in
+  the test. Scatter brings it to 4.2 %, as in the periodic blocks (section 5.8).
+- **Why: the clamped grips.** The grips are fixed in all three directions, so the end layers
+  cannot spread sideways. Axial strain gathers in the middle. At 4 % mean strain the middle
+  half-cell layers carry 5.4 % against 2.9 % next to the grips. The core of the middle layers
+  reaches the single cell's collapse strain while the specimen as a whole is at 4 %.
+- **Damage starts inside, not at the free sides.** At 4.5 % strain, 2.7–2.9 % of the bonds in the
+  inner cells of the middle layers are broken, against 0.1–0.2 % in the outer ring of cells.
+  The scatter run fails the same way, one cell layer off-centre.
+- **After the collapse the cube carries more than the periodic cells** (232–236 MPa at 14.5 %,
+  against 154–199 MPa; test 293 MPa). The broken middle band densifies while the rest is still
+  intact.
+- **What this leaves.** Block size and free sides are now ruled out: they make the G45 collapse
+  earlier. Clamped grips are an extreme boundary condition. The test platens hold the specimen
+  only by friction, and the specimens may slide outward at the ends. Grips free to slide
+  sideways would test this. Figure: `figures/checks_finite.png`.
+
+### 5.11 What this means for predictions
 
 | Quantity | Status |
 |---|---|
@@ -338,7 +372,7 @@ hydrostatic tension, about 0.06 in the tension bar at failure and 0 in shear.
 | Yield | About 10–25 % conservative |
 | Plateau | Needs the real bulk hardening of the printed material |
 | Peak stress | Within about 10 % with hardening near 1 GPa and a calibrated `--break-strain` |
-| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks collapse early; no break strain, friction, printed wall thickness, cell-to-cell density variation or stress-state dependent break strain fixes G45 without spoiling the other lattices |
+| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks (also the 5×5×5 test cube) collapse early; no break strain, friction, printed wall thickness, cell-to-cell density variation or stress-state dependent break strain fixes G45 without spoiling the other lattices |
 | Thin LPBF walls | Need their real load-bearing thickness (`--thickness-offset`, µCT), not the weighed density |
 
 ## 6. LAMMPS bugs found and patched
@@ -372,16 +406,19 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
   thickness, and cell-to-cell density variation in a periodic block, which makes it worse
   (sections 5.5–5.8). The measured wall scatter (SD 0.032 mm) is below one particle spacing even
   at res 20, so `--density-scatter` models it as a smooth density field. A stress-state
-  dependent break strain fits G45 but not G30, P30 or P45 (section 5.9). Still open: (1) a finite
-  5×5×5 cube, uniform and with scatter, now running; (2) a per-particle stress triaxiality and
-  coupon data (shear, notched tension) to calibrate it; (3) a µCT scan of a G45 specimen.
+  dependent break strain fits G45 but not G30, P30 or P45 (section 5.9). The finite 5×5×5 cube
+  collapses even earlier, at 4–5 %, because the clamped grips concentrate the strain in its
+  middle (section 5.10). Still open: (1) the cube with grips free to slide sideways, nearer to
+  platens held by friction; (2) a per-particle stress triaxiality and coupon data (shear,
+  notched tension) to calibrate it; (3) a µCT scan of a G45 specimen.
 - **Post-collapse level.** Cracks open rather than close: contacts carry under 10 % of the stress
   at 15 %, so friction (`--friction`, now available) does not restore the tests' residual load.
 - **Resume spread.** With bond breaking, a resumed run departs from an uninterrupted one once
   bonds start to break (up to 19 % of the peak after collapse at res 6). Post-collapse curves are
   one sample from a spread; repeat runs that differ only by round-off would measure it.
-- **Finite blocks.** A 5×5×5 G45 block (bonded grips, uniform and with density scatter 0.09) is
-  running; it will show how much of the early collapse is block size.
+- **Finite blocks.** The 5×5×5 G45 cube (bonded grips, uniform and with density scatter 0.09)
+  collapses at 4–5 %, earlier than periodic cells; block size is not the cause of the early
+  collapse. Next: grips that can slide sideways.
 - **Thin walls (G15, P15).** Rebuild with `--thickness-offset` or a µCT scan for the real
   load-bearing wall.
 - **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,

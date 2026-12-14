@@ -24,6 +24,8 @@ periodic single cells keep hardening?
     against T1_P30 and F1_P30: checks_geometry_friction.png.
 (o) Cell-to-cell density scatter: 2x2x2 periodic blocks at res 10, tension only (SC9_, SC9S2_, SC18_G45;
     SC10_G30) against the uniform block T2_G45 and the cells T1R_: checks_scatter.png.
+(q) Finite 5x5x5 G45 cubes (the 10 mm test cube) at res 10, tension only, free sides, bonded grips, uniform
+    and with density scatter 0.09 (F5_, F5SC9_G45), against the periodic cell and blocks: checks_finite.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv, and
 the corrected test curves to WORKDIR/test_corrected/A_*.csv (for examples/meso_render_ovito.py --reference).
@@ -412,6 +414,43 @@ def main():
         fig6.tight_layout(rect=(0, 0.04, 1, 1))
         fig6.savefig(os.path.join(a.workdir, "checks_scatter.png"), dpi=130)
         print("wrote", os.path.join(a.workdir, "checks_scatter.png"))
+    if any(have(p) for p in ("F5_G45", "F5SC9_G45")):
+        print("\n(q) finite 5x5x5 G45 cubes (the 10 mm test cube), res 10, tension only, free sides, bonded grips")
+        print(f"{'case':5s} {'':34s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}"
+              f" {'@14.5%':>7s}")
+        fig7, ax = plt.subplots(figsize=(8, 5.4))
+        c = cols["45"]
+        e, s_ = test["G45"][:2]
+        ax.plot(100 * e, s_, color=c, lw=2.4, alpha=0.4, label="test G45")
+        pk, ep, e90, e70 = drops(e, s_)
+        print(f"{'G45':5s} {'test':34s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% {'':10s}"
+              f" {at(e, s_, 0.145):7.0f}")
+        for pre, name, ls in (("T1R_", "periodic cell, uniform", ":"), ("T2_", "periodic 2x2x2, uniform", "-."),
+                              ("SC9_", "periodic 2x2x2, scatter 0.09", (0, (5, 1, 1, 1))),
+                              ("F5_", "finite 5x5x5, uniform", "-"), ("F5SC9_", "finite 5x5x5, scatter 0.09", "--")):
+            if not have(pre + "G45"):
+                continue
+            e, s_, bf = run(pre + "G45")
+            if e.max() < 0.01:
+                continue
+            ax.plot(100 * e, s_, color=c if pre.startswith("F5") else "#6b6b6b", lw=1.6 if pre.startswith("F5") else 1.1,
+                    ls=ls, label=f"G45 {name}")
+            pk, ep, e90, e70 = drops(e, s_)
+            print(f"{'G45':5s} {name:34s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
+                  f"{100 * bf[-1]:9.1f}% {at(e, s_, 0.145):7.0f}" +
+                  ("" if e.max() > 0.149 else f"  (run at {100 * e.max():.1f} %)"))
+            rows.append(dict(check="finite_cube", case=f"{pre}G45", peak=pk, e_peak=ep, e_90=e90, e_70=e70,
+                             bonds_left=bf[-1], s_145=at(e, s_, 0.145)))
+        ax.set_title("(q) G45: finite 5x5x5 cube against periodic cells and blocks, res 10")
+        style(ax)
+        ax.set_ylim(0, 620)
+        ax.legend(frameon=False, fontsize=8, loc="upper right", ncol=2)
+        fig7.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa, bulk hardening 1 GPa, break "
+                  "strain 0.125, tension only.\nFinite cubes: free sides, bonded grip layers; scatter as in (o).",
+                  fontsize=8.5, color="#6b6b6b")
+        fig7.tight_layout(rect=(0, 0.06, 1, 1))
+        fig7.savefig(os.path.join(a.workdir, "checks_finite.png"), dpi=130)
+        print("wrote", os.path.join(a.workdir, "checks_finite.png"))
     if rows:
         keys = list(dict.fromkeys(k for r in rows for k in r))
         with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:
