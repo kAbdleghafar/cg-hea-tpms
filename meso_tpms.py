@@ -48,8 +48,8 @@ Model
     --packing rcp  particles in a random close packing (Jodrey-Tory, packing fraction ~0.63) at the FCC
                  number density instead of the FCC lattice, bonded to all neighbours within RCP_CUTOFF
                  contact diameters (about 15 per particle) in RCP_BINS bond types by rest length. No
-                 preferred directions; elastic stiffness and nu calibrated (RCP_FIT, RCP_NU_FIT), the
-                 yield, hardening and break-strain calibrations are FCC's (check them on solids).
+                 preferred directions; elastic stiffness, nu and flow stress calibrated against FCC
+                 (RCP_FIT, RCP_NU_FIT, RCP_YIELD_FIT); the break strain needs its own calibration.
     --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
                  --thickness-offset, --roughness, --porosity and --powder, printing defects on any
                  geometry (meso_geometry.py). `voxelize` writes a designed TPMS as an image.
@@ -136,6 +136,9 @@ def fcc_sites(n):
 RCP_CUTOFF = 1.5                                   # bonds to neighbours within 1.5 contact diameters
 RCP_FIT = 1.072                                    # stiffness factor
 RCP_NU_FIT = 0.90                                  # (nu - 0.25) achieved / affine
+# Bond plasticity on the same bond yield strain: the RCP solid flows 8 % lower than FCC at 3-8 % strain
+# (Ti-6Al-4V settings, hardening 1 and 3 GPa, res 10 periodic), so its bond yield strains are x RCP_YIELD_FIT.
+RCP_YIELD_FIT = 1.08
 RCP_BINS = 4                                       # bond types by rest length (volume term a_v ~ r0)
 
 
@@ -200,6 +203,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
     nu_t = nu                                       # target; nu below is what the affine relations get
     if packing == "rcp":
         nu = 0.25 + (nu - 0.25) / RCP_NU_FIT
+        yield_strain *= RCP_YIELD_FIT
     if voxels is not None:
         if periodic:
             raise ValueError("a scanned specimen is not periodic: drop --periodic")
