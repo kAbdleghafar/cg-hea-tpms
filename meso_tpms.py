@@ -45,6 +45,11 @@ Model
                  tangential spring capped at MU x normal force; particles become spheres that
                  can spin (atom_style bpm/sphere, fix nve/sphere). Needs --rebuild and LAMMPS
                  built with the GRANULAR package.
+    --packing rcp  particles in a random close packing (Jodrey-Tory, packing fraction ~0.63) at the FCC
+                 number density instead of the FCC lattice, bonded to all neighbours within RCP_CUTOFF
+                 contact diameters (about 15 per particle) in RCP_BINS bond types by rest length. No
+                 preferred directions; elastic stiffness and nu calibrated (RCP_FIT, RCP_NU_FIT), the
+                 yield, hardening and break-strain calibrations are FCC's (check them on solids).
     --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
                  --thickness-offset, --roughness, --porosity and --powder, printing defects on any
                  geometry (meso_geometry.py). `voxelize` writes a designed TPMS as an image.
@@ -123,6 +128,46 @@ def fcc_sites(n):
     return (g[:, None, :] + base[None]).reshape(-1, 3)
 
 
+# Random close packing (--packing rcp): bond stiffness from the affine estimate mu = k sum(r0^2) / (15 V)
+# (any isotropic bond network; FCC with k2 = k1/4 gives the same mu = k1/a), times a non-affine correction
+# measured on periodic RCP solids (res 8, 2x2x2 cells, two seeds within 0.1 %): E 0.926 against 0.993 for
+# FCC at the same rate, so RCP_FIT = 0.993 / 0.926. The volume term moves nu less than in FCC (nu 0.331
+# instead of 0.339 at c(0.34)): the model is built with an affine nu of 0.25 + (nu - 0.25) / RCP_NU_FIT.
+RCP_CUTOFF = 1.5                                   # bonds to neighbours within 1.5 contact diameters
+RCP_FIT = 1.072                                    # stiffness factor
+RCP_NU_FIT = 0.90                                  # (nu - 0.25) achieved / affine
+RCP_BINS = 4                                       # bond types by rest length (volume term a_v ~ r0)
+
+
+def rcp_sites(box, n, seed=0, phi0=0.70, shrink=0.99995, tol=0.005, maxit=40000):
+    """Random close packing of round(n V) particles in a periodic box (Jodrey-Tory style: overlaps of a
+    shrinking diameter are pushed apart until the largest is below tol). Returns (positions, contact
+    diameter); packing fraction about 0.63."""
+    from scipy.spatial import cKDTree
+    box = np.asarray(box, float)
+    N = int(round(n * box.prod()))
+    rng = np.random.default_rng(seed)
+    x = rng.random((N, 3)) * box
+    d = (6 * phi0 * box.prod() / (np.pi * N)) ** (1 / 3)
+    for _ in range(maxit):
+        p = cKDTree(x, boxsize=box).query_pairs(d, output_type="ndarray")
+        if not len(p):
+            break
+        dx = x[p[:, 0]] - x[p[:, 1]]
+        dx -= box * np.round(dx / box)
+        r = np.linalg.norm(dx, axis=1)
+        ov = d - r
+        if ov.max() < tol * d:
+            break
+        mv = (0.5 * ov / np.maximum(r, 1e-12))[:, None] * dx
+        dl = np.zeros_like(x)
+        np.add.at(dl, p[:, 0], mv)
+        np.add.at(dl, p[:, 1], -mv)
+        x = (x + dl) % box
+        d *= shrink
+    return x, d
+
+
 def nu_coefficients(nu):
     """(c, E factor) of the volumetric term for a target Poisson ratio (exact, affine)."""
     if abs(nu - 0.25) < 1e-12:
@@ -137,7 +182,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
           break_strain=0.0, zeta=0.3, periodic=False, offset=(0.0, 0.0, 0.0), nu=0.25,
           yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5, voxels=None, defects=None,
           break_tension_only=False, density_scatter=0.0, scatter_length=0.5, scatter_seed=0,
-          break_triax=None):
+          break_triax=None, packing="fcc", packing_seed=0):
     """Particles, bonds and grips of one specimen. Returns a dict (see write()).
     voxels: dict(img=[x, y, z] array, voxel_size=cell units, threshold=None|value, path=str) takes
     the solid from an image (a µCT scan) instead of the TPMS equation; `cells` is then ignored and
@@ -152,6 +197,9 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
     import meso_geometry as mg
     a = 1.0 / res                                   # FCC cubic cell (cell edge = 1)
     vinfo = sinfo = None
+    nu_t = nu                                       # target; nu below is what the affine relations get
+    if packing == "rcp":
+        nu = 0.25 + (nu - 0.25) / RCP_NU_FIT
     if voxels is not None:
         if periodic:
             raise ValueError("a scanned specimen is not periodic: drop --periodic")
@@ -159,8 +207,20 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         surface, ph, level = "voxels", "scan", None
     else:
         cells = np.array(cells, int)
-    pos = fcc_sites(np.ceil(cells * res - 1e-9).astype(int)) * a + a / 4   # off the faces
-    pos = pos[np.all(pos < cells, axis=1)]
+    if packing == "rcp":                            # random close packing, same number density as FCC
+        box = cells.astype(float)
+        pos, dc = rcp_sites(box, 4 / a**3, packing_seed)
+        tf = cKDTree(pos, boxsize=box)
+        pf = tf.query_pairs(RCP_CUTOFF * dc, output_type="ndarray")
+        dfx = pos[pf[:, 0]] - pos[pf[:, 1]]
+        dfx -= box * np.round(dfx / box)
+        kunit = 15 * box.prod() / np.sum(dfx**2) * RCP_FIT     # bond k per unit shear modulus
+    elif packing == "fcc":
+        pos = fcc_sites(np.ceil(cells * res - 1e-9).astype(int)) * a + a / 4   # off the faces
+        pos = pos[np.all(pos < cells, axis=1)]
+        dc = a / np.sqrt(2)
+    else:
+        raise ValueError(f"--packing {packing}: fcc or rcp")
     if voxels is not None:
         keep, thr = mg.voxel_solid(voxels["img"], pos, voxels["voxel_size"], voxels.get("threshold"))
         vinfo = dict(path=voxels.get("path"), shape=list(voxels["img"].shape),
@@ -194,21 +254,37 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
                      powder_achieved=keep.sum() / n2 - 1 if dfx.get("powder") else 0.0)
     pos = pos[keep]
     t = cKDTree(pos, boxsize=cells.astype(float) if periodic else None)
-    p1 = t.query_pairs(a * 0.85, output_type="ndarray")             # first neighbours (a/sqrt2)
-    p12 = t.query_pairs(a * 1.05, output_type="ndarray")
-    d = pos[p12[:, 0]] - pos[p12[:, 1]]
-    if periodic:
-        d -= cells * np.round(d / cells)
-    p2 = p12[np.linalg.norm(d, axis=1) > a * 0.85]                  # second neighbours (a)
+    if packing == "rcp":                            # bond types: RCP_BINS classes of rest length
+        pp = t.query_pairs(RCP_CUTOFF * dc, output_type="ndarray")
+        d = pos[pp[:, 0]] - pos[pp[:, 1]]
+        if periodic:
+            d -= cells * np.round(d / cells)
+        r0 = np.linalg.norm(d, axis=1)
+        edges = np.quantile(r0, np.linspace(0, 1, RCP_BINS + 1))
+        cls = np.clip(np.searchsorted(edges, r0, side="right") - 1, 0, RCP_BINS - 1)
+        shells = [pp[cls == j] for j in range(RCP_BINS)]
+        r0s = [float(r0[cls == j].mean()) for j in range(RCP_BINS)]
+        kunits = [kunit] * RCP_BINS
+        names = [f"bonds {edges[j] / dc:.3f}-{edges[j + 1] / dc:.3f} d" for j in range(RCP_BINS)]
+    else:
+        p1 = t.query_pairs(a * 0.85, output_type="ndarray")         # first neighbours (a/sqrt2)
+        p12 = t.query_pairs(a * 1.05, output_type="ndarray")
+        d = pos[p12[:, 0]] - pos[p12[:, 1]]
+        if periodic:
+            d -= cells * np.round(d / cells)
+        p2 = p12[np.linalg.norm(d, axis=1) > a * 0.85]              # second neighbours (a)
+        shells, r0s, kunits = [p1, p2], [a / np.sqrt(2), a], [a, a / 4]
+        names = ["first neighbours", "second neighbours"]
     # keep the largest connected piece (floating bits carry no load)
-    allp = np.vstack([p1, p2])
+    allp = np.vstack(shells)
     g = coo_matrix((np.ones(len(allp)), (allp[:, 0], allp[:, 1])), shape=(len(pos),) * 2)
     nc, lab = connected_components(g, directed=False)
     big = lab == np.argmax(np.bincount(lab))
     newid = -np.ones(len(pos), int); newid[big] = np.arange(big.sum())
     pos = pos[big]
-    p1 = newid[p1[big[p1[:, 0]] & big[p1[:, 1]]]]
-    p2 = newid[p2[big[p2[:, 0]] & big[p2[:, 1]]]]
+    shells = [newid[sh[big[sh[:, 0]] & big[sh[:, 1]]]] for sh in shells]
+    # bonds of each particle per shell; the time step follows the stiffest particle
+    zcnt = np.array([np.bincount(sh.ravel(), minlength=len(pos)) for sh in shells])
     types = np.ones(len(pos), int)
     if not periodic:
         z = pos[:, 2]
@@ -216,29 +292,31 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         types[z > z.max() - grip * a] = 3
         if not ((types == 2).any() and (types == 3).any()):
             raise ValueError(f"{surface} {ph}: the solid does not reach both platens")
-    # spring constants (per displacement) for E_s = 1: E = 2.5 k1 / a, k2 = k1 / 4,
-    # rescaled by the volumetric term's E factor when nu != 0.25
-    m = a**3 / 4                                                   # rho_s = 1
+    # spring constants (per displacement) for E_s = 1: a shear modulus mu needs k = mu x kunit per shell
+    # (FCC: k1 = mu a, k2 = k1 / 4, so E = 2.5 k1 / a), rescaled by the volumetric term's E factor when
+    # nu != 0.25; the volumetric coefficient of a shell is a_v = c k r0
+    m = a**3 / 4                                                   # rho_s = 1 (FCC number density)
     overlay, G_o = None, 0.0
     if yield_strain > 0:                    # plastic springs + non-yielding (volumetric) springs
         G_o = hardening_shear(hardening, nu)
         G_p, ko, c_o = plastic_split(nu, G_o)
-        k1, k2, av, c_vol = G_p * a, G_p * a / 4, None, 0.0
+        k = [G_p * u for u in kunits]
+        av, c_vol = None, 0.0
         if ko > 1e-12:
-            ko1, ko2 = ko * a, ko * a / 4
-            overlay = dict(k=(ko1, ko2), c=c_o, G_o=G_o,
-                           av=(c_o * ko1 * a / np.sqrt(2), c_o * ko2 * a) if abs(c_o) > 1e-9 else None)
-        w2 = (12 * (k1 + ko * a * (1 + abs(c_o))) + 6 * (k2 + ko * a / 4 * (1 + abs(c_o)))) / m
+            kov = [ko * u for u in kunits]
+            overlay = dict(k=kov, c=c_o, G_o=G_o,
+                           av=[c_o * kk * r for kk, r in zip(kov, r0s)] if abs(c_o) > 1e-9 else None)
+        w2 = (G_p + ko * (1 + abs(c_o))) * (zcnt * np.array(kunits)[:, None]).sum(0).max() / m
     else:
         c_vol, e_vol = nu_coefficients(nu)
-        k1, k2 = 0.4 * a / e_vol, 0.1 * a / e_vol
-        av = (c_vol * k1 * a / np.sqrt(2), c_vol * k2 * a) if c_vol else None
-        w2 = (12 * k1 + 6 * k2) * (1 + abs(c_vol)) / m
-    g1 = zeta * 2 * np.sqrt(k1 * m / 2)
-    g2 = zeta * 2 * np.sqrt(k2 * m / 2)
+        k = [0.4 / e_vol * u for u in kunits]
+        av = [c_vol * kk * r for kk, r in zip(k, r0s)] if c_vol else None
+        w2 = (zcnt * np.array(k)[:, None]).sum(0).max() * (1 + abs(c_vol)) / m
+    gam = [zeta * 2 * np.sqrt(kk * m / 2) for kk in k]
     w = np.sqrt(w2)
-    return dict(pos=pos, types=types, bonds=[p1, p2], a=a, m=m, k=(k1, k2), gamma=(g1, g2),
-                av=av, nu=nu, yield_strain=yield_strain, hardening=hardening, overlay=overlay,
+    return dict(pos=pos, types=types, bonds=shells, a=a, m=m, k=k, gamma=gam, r0=r0s, shell_names=names,
+                packing=packing, packing_seed=packing_seed if packing == "rcp" else None, contact=dc,
+                av=av, nu=nu_t, nu_affine=nu, yield_strain=yield_strain, hardening=hardening, overlay=overlay,
                 yield_scatter=yield_scatter, yield_subtypes=yield_subtypes if yield_scatter > 0 else 1,
                 ecrit=break_strain if break_strain > 0 else 1e6, dt=0.1 / w, cells=cells.tolist(),
                 break_tension_only=bool(break_tension_only and break_strain > 0),
@@ -315,13 +393,15 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     if friction > 0 and not rebuild:
         raise ValueError("--friction needs --rebuild: contacts form as walls break and meet")
     os.makedirs(out, exist_ok=True)
-    pos, types, (b1, b2) = s["pos"], s["types"], s["bonds"]
+    pos, types, shells = s["pos"], s["types"], s["bonds"]
+    names = s.get("shell_names") or ["first neighbours", "second neighbours"]
+    dcon = s.get("contact") or s["a"] / np.sqrt(2)
     if s["periodic"]:
         lo, hi = np.zeros(3), np.array(s["cells"], float)
     else:
         pad = 2 * s["a"]
         lo, hi = pos.min(0) - pad, pos.max(0) + pad
-    k1, k2 = s["k"]; g1, g2 = s["gamma"]; dt = s["dt"]
+    k1, g1, dt = s["k"][0], s["gamma"][0], s["dt"]
     nsteps = int(round(strain / (erate * dt)))
     nout = max(10, int(round(out_every / (erate * dt))))
     ndump = max(nout, 100 * int(round(dump_every / (erate * dt) / 100)))
@@ -340,22 +420,22 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     table = []
     nsub = s.get("yield_subtypes", 1) if plastic else 1
     rng = np.random.default_rng(12345)
-    for shell, (bb, k, g) in enumerate(((b1, k1, g1), (b2, k2, g2))):
-        name = ("first", "second")[shell]
+    for shell, (bb, k, g) in enumerate(zip(shells, s["k"], s["gamma"])):
+        name = names[shell]
         if plastic:
             f_y = np.linspace(1 - s.get("yield_scatter", 0.0), 1 + s.get("yield_scatter", 0.0), nsub)
             sub = rng.integers(0, nsub, len(bb)) if nsub > 1 else np.zeros(len(bb), int)
             for j in range(nsub):
                 table.append((bb[sub == j], style, f"{k:.8g} {ec:g} {g:.8g} "
-                              f"{s['yield_strain'] * f_y[j]:.6g}", f"{name} neighbours, yield x {f_y[j]:.3g}"))
+                              f"{s['yield_strain'] * f_y[j]:.6g}", f"{name}, yield x {f_y[j]:.3g}"))
         else:
             av = f" {s['av'][shell]:.8g}" if s["av"] else ""
-            table.append((bb, style, f"{k:.8g} {ec:g} {g:.8g}{av}", f"{name} neighbours"))
+            table.append((bb, style, f"{k:.8g} {ec:g} {g:.8g}{av}", name))
     if ov:                          # parallel non-yielding springs: bulk modulus and hardening
-        for shell, bb in enumerate((b1, b2)):
+        for shell, bb in enumerate(shells):
             av = f" {ov['av'][shell]:.8g}" if ov["av"] else ""
             table.append((bb, "bpm/spring", f"{ov['k'][shell]:.8g} {ec:g} 0.0{av}",
-                          f"{('first', 'second')[shell]} neighbours, non-yielding"))
+                          f"{names[shell]}, non-yielding"))
     styles = list(dict.fromkeys(t[1] for t in table))
     vkw = " volume/factor yes" if s["av"] or (ov and ov["av"]) else ""
     if len(styles) > 1:
@@ -373,7 +453,7 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
         for k, ax in enumerate("xyz"):
             f.write(f"{lo[k]:.6f} {hi[k]:.6f} {ax}lo {ax}hi\n")
         if friction > 0:            # spheres of diameter = first-neighbour distance, same mass per particle
-            dia = s["a"] / np.sqrt(2)
+            dia = dcon
             rho_p = s["m"] / (np.pi / 6 * dia**3)
             f.write("\nAtoms # bpm/sphere\n\n")
             f.writelines(f"{i+1} 1 {t} {dia:.12g} {rho_p:.12g} {x:.6f} {y:.6f} {z:.6f}\n" for i, (t, (x, y, z)) in
@@ -407,14 +487,14 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
                 f"{friction:g} damping velocity    # Coulomb friction {friction:g}")
     else:
         pair = (f"pair_style      bpm/spring\n"
-                f"pair_coeff      * * {k1:.8g} {s['a'] / np.sqrt(2):.8g} {g1:.8g}    # repulsion between unbonded particles")
+                f"pair_coeff      * * {k1:.8g} {dcon:.8g} {g1:.8g}    # repulsion between unbonded particles")
     material = (f"isotropic, E = 1, Poisson ratio {s['nu']:g}"
                 + (f", bond yield strain {s['yield_strain']:g}" if plastic else "")
                 + (f" (+-{100 * s.get('yield_scatter', 0):.0f} % spread over {nsub} bond types)" if nsub > 1 else "")
                 + (f", hardening {s['hardening']:g}" if s.get('hardening') else "")
                 + (f"; non-yielding springs: shear G_o = {ov['G_o']:.4g}, volumetric c = {ov['c']:.4g}" if ov else ""))
     head = f"""# Mesoscale compression of a TPMS {'lattice (periodic)' if s['periodic'] else 'block'} (meso_tpms.py): {s['surface']} {s['phase']},
-# relative density {s['density']:.4f}, {s['cells']} cells, FCC res {s['res']} per cell.
+# relative density {s['density']:.4f}, {s['cells']} cells, {s.get('packing', 'fcc').upper()} res {s['res']} per cell.
 # Normalised units: cell edge = 1, E_s = 1, rho_s = 1 (stress in units of E_s, time in
 # tau = L_cell / sqrt(E_s/rho_s)). Bonded material: {material}.
 {unit_note}#   lmp -in in.compress                       (override: -var erate 2.5e-4 -var strain 0.1)
@@ -537,7 +617,7 @@ run             ${{nsteps}}
         with open(os.path.join(out, "in.resume"), "w") as f:
             f.write(resume_input(head + body + tail, s["cells"], tension, s["periodic"]))
     meta = {k: v for k, v in s.items() if k not in ("pos", "types", "bonds")}
-    meta.update(n_particles=len(pos), n_bonds=len(b1) + len(b2), erate=erate, strain=strain,
+    meta.update(n_particles=len(pos), n_bonds=sum(len(b) for b in shells), erate=erate, strain=strain,
                 steps=nsteps, quasi_static_number=erate * float(np.ptp(pos[:, 2])), units=units)
     if units:
         meta["erate_per_s"] = erate / units["tau_s"]
@@ -742,6 +822,11 @@ def main():
             b.add_argument("--tension", action="store_true",
                            help="stretch instead of compress (with --periodic; stress and strain tension positive), "
                                 "e.g. to calibrate --break-strain on a periodic solid")
+        b.add_argument("--packing", default="fcc", choices=["fcc", "rcp"],
+                       help="particle packing: fcc lattice (default; the calibrations are for it) or a random "
+                            "close packing at the same number density, bonds to neighbours within "
+                            f"{RCP_CUTOFF:g} contact diameters (stiffness from RCP_FIT)")
+        b.add_argument("--packing-seed", type=int, default=0, help="random seed of --packing rcp")
         b.add_argument("--zeta", type=float, default=0.3, help="bond damping, fraction of critical")
         b.add_argument("--E-s", type=float, help="solid Young's modulus, GPa (physical units)")
         b.add_argument("--rho-s", type=float, help="solid density, g/cm3 (physical units)")
@@ -850,7 +935,8 @@ def main():
                       density_scatter=getattr(a, "density_scatter", 0.0), scatter_length=getattr(a, "scatter_length", 0.5),
                       scatter_seed=getattr(a, "seed", 0),
                       periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys, hardening=H,
-                      yield_scatter=a.yield_scatter, voxels=voxels, defects=defects)
+                      yield_scatter=a.yield_scatter, voxels=voxels, defects=defects,
+                      packing=a.packing, packing_seed=a.packing_seed)
         except ValueError as e:
             print(f"SKIP {e}")
             continue

@@ -711,6 +711,25 @@ class TestMesoGeometry(unittest.TestCase):
         import meso_tpms, meso_geometry
         cls.M, cls.G = meso_tpms, meso_geometry
 
+    def test_rcp_packing(self):
+        """--packing rcp: FCC number density, no overlaps left, isotropic bond network with the affine
+        stiffness of FCC (sum k r0^2 / 15V per unit shear modulus, times RCP_FIT)."""
+        s = self.M.build("solid", "solid", 1.0, (1, 1, 1), 6, periodic=True, packing="rcp", packing_seed=3)
+        self.assertEqual(len(s["pos"]), 4 * 6**3)
+        self.assertEqual(len(s["bonds"]), self.M.RCP_BINS)
+        from scipy.spatial import cKDTree
+        t = cKDTree(s["pos"], boxsize=(1, 1, 1))
+        self.assertLess(t.query(s["pos"], 2)[0][:, 1].min(), 1.0)
+        self.assertGreater(t.query(s["pos"], 2)[0][:, 1].min(), 0.98 * s["contact"])
+        pairs = np.vstack(s["bonds"])
+        d = s["pos"][pairs[:, 0]] - s["pos"][pairs[:, 1]]
+        d -= np.round(d)
+        n = d / np.linalg.norm(d, axis=1)[:, None]
+        self.assertLess(np.abs((n**2).mean(0) - 1 / 3).max(), 0.02)      # no preferred direction
+        mu = s["k"][0] * np.sum(d**2) / 15 / self.M.RCP_FIT
+        self.assertAlmostEqual(mu, 0.4, places=2)                         # E = 2.5 mu = 1 (nu 0.25)
+        self.assertEqual(s["packing_seed"], 3)
+
     def test_fcc_sites_anisotropic(self):
         cube = self.M.fcc_sites(5)
         cube = cube[np.all(cube < [3, 5, 4], axis=1)]
