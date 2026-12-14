@@ -93,13 +93,14 @@ to 6 % with the same settings and `--res 4` (267,871 particles, ρ 0.331 against
 ## Threshold sweep: thickness or shape?
 
 The scan's grey values have an air peak at about 88 and a metal peak at about 170. The halfway
-value, 129, puts the surface where it is, so the threshold of 124 used above is the physical
-choice (surfaces about 4 µm outward). Two thinner versions were built with `--threshold`, run to
+value, 129, puts the surface where it is. `prep_scan.py` uses 124 only to find the largest piece
+and crop; the model build then thresholds with Otsu's method, which gives 128 for this image, so
+the scan model above has its surfaces where they are (about 1 µm outward). Two thinner versions were built with `--threshold`, run to
 4 % strain:
 
 | Threshold | Surfaces moved (per side) | ρ | Stress at 2 / 4 % (MPa) | ν at 1 % / 2 % inner strain (x / y) |
 |---|---|---|---|---|
-| 124 (scan) | +4 µm | 0.384 | 56 / 63 | −0.008 / −0.004, −0.004 / −0.003 |
+| 128 (scan, Otsu) | +1 µm | 0.384 | 56 / 63 | −0.008 / −0.004, −0.004 / −0.003 |
 | 145 | −17 µm | 0.342 | 44 / 50 | −0.031 / −0.034, −0.023 / −0.024 |
 | 155 | −34 µm | 0.304 | 29 / 32 | see below |
 | design (`--res 4`) | — | 0.331 | 43 / 48 | −0.064 / −0.062, −0.032 / −0.029 |
@@ -144,7 +145,7 @@ run to 4 %: 976,178 particles, ρ 0.358, 5.9 h on 2 MPI ranks.
   About 8 % of that is metal that `--res 4` leaves out of the thin struts (solid fraction of the
   voxel image 0.352; built ρ 0.331 at `--res 4`, 0.358 at `--res 6`). The rest is bending of the
   struts resolved with more particles across them. The scan builds match their image (0.384
-  against 0.387, 0.342 against 0.342), and the elastic check above still holds for them. Their
+  against 0.380, 0.342 against 0.342), and the elastic check above still holds for them. Their
   strength at `--res 6` has not been checked.
 - **At `--res 6` the design matches the test strength** from 2 % on (55 and 61 MPa against
   46 ± 7 and 59 ± 3), and lies on the scan's curve.
