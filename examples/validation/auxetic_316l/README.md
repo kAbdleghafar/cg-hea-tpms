@@ -76,8 +76,10 @@ to 6 % with the same settings and `--res 4` (267,871 particles, ρ 0.331 against
 | 4 % | 48 | 63 | 59 ± 3 | −0.019 / −0.016 | −0.004 / −0.002 | −0.04 |
 | 6 % | 49 | 67 | 66 ± 3 | −0.014 / −0.011 | −0.003 / −0.002 | −0.03 |
 
-- **Stress:** the design is 25–30 % below the test after 2 %. The scan, which carries the printed
-  extra metal (ρ 0.384 against 0.331), matches it. For strength the scan is what to model.
+- **Stress:** the design is 25–30 % below the test after 2 %. *Most of this gap is resolution, not
+  geometry:* at `--res 4` the thin designed struts are under-filled (ρ 0.331 against 0.352 in the
+  voxel image), and at `--res 6` the design matches the test. See
+  [Resolution of the design](#resolution-of-the-design---res-6).
 - **Poisson's ratio:** the design is clearly auxetic at the start (−0.07 to −0.08 at 0.5 %, the
   test's −0.12 at 1 % has a large scatter), so the bonded-particle model can produce the hinge
   rotation. The scan model loses most of it, so the printed geometry, as imaged and thresholded
@@ -85,7 +87,8 @@ to 6 % with the same settings and `--res 4` (267,871 particles, ρ 0.331 against
   are the likely cause.
 - **Both decay too fast:** by 4–6 % the design is at −0.01 to −0.02 against the test's −0.03 to
   −0.04. Once the joints yield, the model rotates them less than the real lattice. The struts are
-  only 2–3 particles thick at `--res 4`, which limits how well plastic bending is resolved.
+  only 2–3 particles thick at `--res 4`, but `--res 6` gives the same ν, so the fast decay is not
+  a resolution effect.
 
 ## Threshold sweep: thickness or shape?
 
@@ -107,7 +110,9 @@ choice (surfaces about 4 µm outward). Two thinner versions were built with `--t
 - **At the same density the scan behaves like the design.** Threshold 145 brings the scan to the
   design's density. Its stress curve and its Poisson's ratio then lie on the design's (bulk ν −0.03
   to −0.02 at 1–2.5 % inner strain). The printed joint shape is not what removes the auxetic
-  response in the model; the amount of metal is.
+  response in the model; the amount of metal is. *Revised below:* the design at `--res 4` was
+  under-filled. At `--res 6` (ρ 0.358) it is about 20 % stronger than threshold 145 (ρ 0.342) and
+  twice as auxetic at 1 % (−0.066 against −0.032), so the shape may matter after all.
 - **ν is very sensitive to wall thickness.** Moving every surface by about 20 µm takes it from
   −0.025 to −0.003.
 - **Threshold 155 is not usable for ν:** its thinned end layers next to the grips collapse first
@@ -118,7 +123,39 @@ choice (surfaces about 4 µm outward). Two thinner versions were built with `--t
   part of the imaged wall does not carry bending. Partly fused powder on the surface counts as
   metal in the XCT but adds little stiffness, and 17 µm per side is about half a powder grain.
   Then the struts would be effectively thinner, and the strength would come from a higher yield
-  stress than the assumed 500 MPa. This is a hypothesis; the runs here do not prove it.
+  stress than the assumed 500 MPa. This is a hypothesis; the runs here do not prove it. *Revised
+  below:* at `--res 6` the design thickness already gives the test strength with σ_y 500 MPa, so a
+  higher yield stress is not needed.
 
-**Still running:** the design at `--res 6` (are 2–3 particles across a strut enough for ν after
-yield?).
+## Resolution of the design: `--res 6`
+
+The design was rebuilt at `--res 6` (FCC cubic cells of 0.167 mm, 3–5 particles across a strut) and
+run to 4 %: 976,178 particles, ρ 0.358, 5.9 h on 2 MPI ranks.
+
+| Strain | Design `--res 4` (MPa) | Design `--res 6` (MPa) | Scan `--res 4` (MPa) | Test (MPa) | ν `--res 4` (x / y) | ν `--res 6` (x / y) | Test ν |
+|---|---|---|---|---|---|---|---|
+| 1 % | 39 | 49 | 50 | 22 ± 13 | −0.064 / −0.062 | −0.066 / −0.066 | −0.12 |
+| 2 % | 43 | 55 | 56 | 46 ± 7 | −0.032 / −0.029 | −0.035 / −0.035 | −0.08 |
+| 4 % | 48 | 61 | 63 | 59 ± 3 | −0.019 / −0.016 | −0.019 / −0.019 | −0.04 |
+
+![resolution of the design](figures/auxetic_resolution.png)
+
+- **Stress is not converged at `--res 4` for the design; ν is.** The finer build is 25–28 % stronger.
+  About 8 % of that is metal that `--res 4` leaves out of the thin struts (solid fraction of the
+  voxel image 0.352; built ρ 0.331 at `--res 4`, 0.358 at `--res 6`). The rest is bending of the
+  struts resolved with more particles across them. The scan builds match their image (0.384
+  against 0.387, 0.342 against 0.342), and the elastic check above still holds for them. Their
+  strength at `--res 6` has not been checked.
+- **At `--res 6` the design matches the test strength** from 2 % on (55 and 61 MPa against
+  46 ± 7 and 59 ± 3), and lies on the scan's curve.
+- **ν does not change with resolution.** At the same inner strain the two builds agree within
+  0.004. So the model really does lose the auxetic response too fast after yield (−0.019 at 4 %
+  against the test's −0.044). The cause is in the model, not in the particle size. The likely
+  candidates are the bond plasticity law (linear hardening, no rotation-dependent hinge) or the fact
+  that the bonds are central springs, so a joint resists bending only through particle packing.
+- **What changes in the conclusions:** the design is now both as strong as the scan and clearly
+  more auxetic than it. So the printed extra metal, or its location at the joints, is what makes
+  the scan model nearly non-auxetic. The threshold-145 comparison above used the under-filled
+  `--res 4` design. A clean
+  test of the powder hypothesis needs the scan at `--res 6` as well (about 1.0 M particles, about
+  6 h on 2 ranks to 4 %).
