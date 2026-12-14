@@ -55,6 +55,8 @@ Model
                  density) are packed inside it with their centres kept t/2 - d/2 from the midsurface, so
                  the outer particles line both faces in smooth layers. Bonds and calibrations as rcp,
                  bond stiffness from a bulk RCP. --wall constant cuts FCC or RCP sites by the same wall.
+    --poly SD    rcp / shell with mixed particle sizes (lognormal diameters, relative SD), which packs
+                 denser and stops the shell packing from forming layers at the wall faces.
     --voxels     geometry from a voxel image (µCT scan) instead of a TPMS equation; with
                  --thickness-offset, --roughness, --porosity and --powder, printing defects on any
                  geometry (meso_geometry.py). `voxelize` writes a designed TPMS as an image.
@@ -147,24 +149,47 @@ RCP_YIELD_FIT = 1.08
 RCP_BINS = 4                                       # bond types by rest length (volume term a_v ~ r0)
 
 
-def rcp_sites(box, n, seed=0, phi0=0.70, shrink=0.99995, tol=0.005, maxit=40000):
+def poly_factors(rng, N, poly):
+    """Diameter factors of a polydisperse packing: lognormal with relative SD `poly`, scaled to mean(f^3) = 1
+    (the packing fraction formula of equal spheres holds); None for poly = 0 (equal spheres)."""
+    if poly <= 0:
+        return None
+    f = np.exp(np.sqrt(np.log(1 + poly**2)) * rng.standard_normal(N))
+    return f / np.mean(f**3) ** (1 / 3)
+
+
+def rcp_pairs(tree, pos, diam, box=None):
+    """Bonded pairs of a random packing: centres closer than RCP_CUTOFF x the pair's mean contact diameter
+    (diam: scalar, or one diameter per particle for a polydisperse packing)."""
+    if np.ndim(diam) == 0:
+        return tree.query_pairs(RCP_CUTOFF * diam, output_type="ndarray")
+    pp = tree.query_pairs(RCP_CUTOFF * diam.max(), output_type="ndarray")
+    d = pos[pp[:, 0]] - pos[pp[:, 1]]
+    if box is not None:
+        d -= box * np.round(d / box)
+    return pp[np.linalg.norm(d, axis=1) < RCP_CUTOFF * (diam[pp[:, 0]] + diam[pp[:, 1]]) / 2]
+
+
+def rcp_sites(box, n, seed=0, phi0=0.70, shrink=0.99995, tol=0.005, maxit=40000, poly=0.0):
     """Random close packing of round(n V) particles in a periodic box (Jodrey-Tory style: overlaps of a
     shrinking diameter are pushed apart until the largest is below tol). Returns (positions, contact
-    diameter); packing fraction about 0.63."""
+    diameter); packing fraction about 0.63. poly > 0: polydisperse (lognormal diameters, relative SD poly),
+    and the second value is the array of diameters."""
     from scipy.spatial import cKDTree
     box = np.asarray(box, float)
     N = int(round(n * box.prod()))
     rng = np.random.default_rng(seed)
     x = rng.random((N, 3)) * box
+    fi = poly_factors(rng, N, poly)
     d = (6 * phi0 * box.prod() / (np.pi * N)) ** (1 / 3)
     for _ in range(maxit):
-        p = cKDTree(x, boxsize=box).query_pairs(d, output_type="ndarray")
+        p = cKDTree(x, boxsize=box).query_pairs(d if fi is None else d * fi.max(), output_type="ndarray")
         if not len(p):
             break
         dx = x[p[:, 0]] - x[p[:, 1]]
         dx -= box * np.round(dx / box)
         r = np.linalg.norm(dx, axis=1)
-        ov = d - r
+        ov = d - r if fi is None else np.maximum(d * (fi[p[:, 0]] + fi[p[:, 1]]) / 2 - r, 0)
         if ov.max() < tol * d:
             break
         mv = (0.5 * ov / np.maximum(r, 1e-12))[:, None] * dx
@@ -173,7 +198,7 @@ def rcp_sites(box, n, seed=0, phi0=0.70, shrink=0.99995, tol=0.005, maxit=40000)
         np.add.at(dl, p[:, 1], -mv)
         x = (x + dl) % box
         d *= shrink
-    return x, d
+    return x, (d if fi is None else d * fi)
 
 
 class MidSurface:
@@ -220,12 +245,12 @@ class MidSurface:
         return 2 * float(np.quantile(np.abs(s), density))
 
 
-def shell_sites(box, N, ms, t, seed=0, phi0=0.66, shrink=0.99995, tol=0.005, maxit=60000):
+def shell_sites(box, N, ms, t, seed=0, phi0=0.66, shrink=0.99995, tol=0.005, maxit=60000, poly=0.0):
     """Random packing that follows a constant-thickness sheet (--packing shell): N particles start at random
     points of the sheet |s| < t/2 (ms: MidSurface) and are packed as in rcp_sites (overlaps of a shrinking
     diameter pushed apart, periodic box); after every step a centre with |s| > t/2 - d/2 is moved back along
     the wall normal, so the outer particles line the wall faces in smooth layers. Returns (positions,
-    contact diameter)."""
+    contact diameter); poly > 0 as in rcp_sites (each centre kept t/2 - d_i/2 from the midsurface)."""
     from scipy.spatial import cKDTree
     box = np.asarray(box, float)
     rng = np.random.default_rng(seed)
@@ -236,15 +261,16 @@ def shell_sites(box, N, ms, t, seed=0, phi0=0.66, shrink=0.99995, tol=0.005, max
         x.append(y); nin += len(y); ntot += 200000
     vol = nin / ntot * box.prod()                   # sheet volume
     x = np.vstack(x)[:N]
+    fi = poly_factors(rng, N, poly)
     d = (6 * phi0 * vol / (np.pi * N)) ** (1 / 3)
     for _ in range(maxit):
-        p = cKDTree(x, boxsize=box).query_pairs(d, output_type="ndarray")
+        p = cKDTree(x, boxsize=box).query_pairs(d if fi is None else d * fi.max(), output_type="ndarray")
         ovmax = 0.0
         if len(p):
             dx = x[p[:, 0]] - x[p[:, 1]]
             dx -= box * np.round(dx / box)
             r = np.linalg.norm(dx, axis=1)
-            ov = d - r
+            ov = d - r if fi is None else np.maximum(d * (fi[p[:, 0]] + fi[p[:, 1]]) / 2 - r, 0)
             ovmax = ov.max()
             mv = (0.5 * ov / np.maximum(r, 1e-12))[:, None] * dx
             dl = np.zeros_like(x)
@@ -252,14 +278,14 @@ def shell_sites(box, N, ms, t, seed=0, phi0=0.66, shrink=0.99995, tol=0.005, max
             np.add.at(dl, p[:, 1], -mv)
             x = x + dl
         sd, nrm = ms(x)
-        out = np.abs(sd) - (t / 2 - d / 2)
+        out = np.abs(sd) - (t / 2 - (d if fi is None else d * fi) / 2)
         w = out > 0
         x[w] -= (out[w] * np.sign(sd[w]))[:, None] * nrm[w]
         x %= box
         if ovmax < tol * d and (not w.any() or out.max() < tol * d):
             break
         d *= shrink
-    return x, d
+    return x, (d if fi is None else d * fi)
 
 
 def nu_coefficients(nu):
@@ -276,7 +302,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
           break_strain=0.0, zeta=0.3, periodic=False, offset=(0.0, 0.0, 0.0), nu=0.25,
           yield_strain=0.0, hardening=0.0, yield_scatter=0.5, yield_subtypes=5, voxels=None, defects=None,
           break_tension_only=False, density_scatter=0.0, scatter_length=0.5, scatter_seed=0,
-          break_triax=None, packing="fcc", packing_seed=0, wall="level"):
+          break_triax=None, packing="fcc", packing_seed=0, wall="level", poly=0.0):
     """Particles, bonds and grips of one specimen. Returns a dict (see write()).
     voxels: dict(img=[x, y, z] array, voxel_size=cell units, threshold=None|value, path=str) takes
     the solid from an image (a µCT scan) instead of the TPMS equation; `cells` is then ignored and
@@ -315,26 +341,31 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         cells = np.array(cells, int)
     if packing == "rcp":                            # random close packing, same number density as FCC
         box = cells.astype(float)
-        pos, dc = rcp_sites(box, 4 / a**3, packing_seed)
-        tf = cKDTree(pos, boxsize=box)
-        pf = tf.query_pairs(RCP_CUTOFF * dc, output_type="ndarray")
+        pos, dc = rcp_sites(box, 4 / a**3, packing_seed, poly=poly)
+        pf = rcp_pairs(cKDTree(pos, boxsize=box), pos, dc, box)
         dfx = pos[pf[:, 0]] - pos[pf[:, 1]]
         dfx -= box * np.round(dfx / box)
         kunit = 15 * box.prod() / np.sum(dfx**2) * RCP_FIT     # bond k per unit shear modulus
     elif packing == "shell":                        # random packing that follows the sheet walls
         box = cells.astype(float)
-        pos, dc = shell_sites(box, int(round(4 / a**3 * density * box.prod())), ms, twall, packing_seed)
-        pb, db = rcp_sites(np.ones(3), 4 / a**3, packing_seed)    # bulk RCP: bond stiffness of the material
-        pf = cKDTree(pb, boxsize=1.0).query_pairs(RCP_CUTOFF * db, output_type="ndarray")
+        pos, dc = shell_sites(box, int(round(4 / a**3 * density * box.prod())), ms, twall, packing_seed,
+                              poly=poly)
+        pb, db = rcp_sites(np.ones(3), 4 / a**3, packing_seed, poly=poly)  # bulk RCP: bond stiffness
+        pf = rcp_pairs(cKDTree(pb, boxsize=1.0), pb, db, np.ones(3))
         dfx = pb[pf[:, 0]] - pb[pf[:, 1]]
         dfx -= np.round(dfx)
         kunit = 15 / np.sum(dfx**2) * RCP_FIT
     elif packing == "fcc":
+        if poly > 0:
+            raise ValueError("--poly needs --packing rcp or shell")
         pos = fcc_sites(np.ceil(cells * res - 1e-9).astype(int)) * a + a / 4   # off the faces
         pos = pos[np.all(pos < cells, axis=1)]
         dc = a / np.sqrt(2)
     else:
         raise ValueError(f"--packing {packing}: fcc, rcp or shell")
+    diam = None
+    if np.ndim(dc):                                 # polydisperse: per-particle diameters, mean as "contact"
+        diam, dc = dc, float(dc.mean())
     if voxels is not None:
         keep, thr = mg.voxel_solid(voxels["img"], pos, voxels["voxel_size"], voxels.get("threshold"))
         vinfo = dict(path=voxels.get("path"), shape=list(voxels["img"].shape),
@@ -375,9 +406,11 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
                      porosity_achieved=1 - n2 / n1 if dfx.get("porosity") else 0.0,
                      powder_achieved=keep.sum() / n2 - 1 if dfx.get("powder") else 0.0)
     pos = pos[keep]
+    if diam is not None:
+        diam = diam[keep]
     t = cKDTree(pos, boxsize=cells.astype(float) if periodic else None)
     if packing in ("rcp", "shell"):                 # bond types: RCP_BINS classes of rest length
-        pp = t.query_pairs(RCP_CUTOFF * dc, output_type="ndarray")
+        pp = rcp_pairs(t, pos, dc if diam is None else diam, cells.astype(float) if periodic else None)
         d = pos[pp[:, 0]] - pos[pp[:, 1]]
         if periodic:
             d -= cells * np.round(d / cells)
@@ -438,7 +471,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
     w = np.sqrt(w2)
     return dict(pos=pos, types=types, bonds=shells, a=a, m=m, k=k, gamma=gam, r0=r0s, shell_names=names,
                 packing=packing, packing_seed=packing_seed if packing != "fcc" else None, contact=dc,
-                wall=wall, wall_thickness=twall,
+                wall=wall, wall_thickness=twall, poly=poly,
                 av=av, nu=nu_t, nu_affine=nu, yield_strain=yield_strain, hardening=hardening, overlay=overlay,
                 yield_scatter=yield_scatter, yield_subtypes=yield_subtypes if yield_scatter > 0 else 1,
                 ecrit=break_strain if break_strain > 0 else 1e6, dt=0.1 / w, cells=cells.tolist(),
@@ -951,6 +984,10 @@ def main():
                             f"{RCP_CUTOFF:g} contact diameters (stiffness from RCP_FIT), or shell: a random "
                             "packing that follows a constant-thickness sheet wall (implies --wall constant)")
         b.add_argument("--packing-seed", type=int, default=0, help="random seed of --packing rcp / shell")
+        b.add_argument("--poly", type=float, default=0.0,
+                       help="--packing rcp / shell: polydisperse particles, lognormal diameters with this "
+                            "relative SD (0 = equal spheres); equal masses, bonds within RCP_CUTOFF x the mean "
+                            "diameter of the pair")
         b.add_argument("--wall", default="level", choices=["level", "constant"],
                        help="sheet wall: level (default; |f| below the level for the density, the thickness "
                             "varies along the surface) or constant (|distance to f = 0| < t/2, t for the density)")
@@ -1063,7 +1100,7 @@ def main():
                       scatter_seed=getattr(a, "seed", 0),
                       periodic=a.periodic, offset=a.offset, nu=a.nu, yield_strain=ys, hardening=H,
                       yield_scatter=a.yield_scatter, voxels=voxels, defects=defects,
-                      packing=a.packing, packing_seed=a.packing_seed, wall=a.wall)
+                      packing=a.packing, packing_seed=a.packing_seed, wall=a.wall, poly=a.poly)
         except ValueError as e:
             print(f"SKIP {e}")
             continue

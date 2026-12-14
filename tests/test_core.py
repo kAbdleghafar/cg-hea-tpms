@@ -752,6 +752,25 @@ class TestMesoGeometry(unittest.TestCase):
         with self.assertRaises(ValueError):
             M.build("gyroid", "network", 0.5, (1, 1, 1), 6, periodic=True, packing="shell")
 
+    def test_poly_packing(self):
+        """--poly: lognormal diameters (relative SD), no pair closer than its mean diameter, denser than equal
+        spheres; bonds within RCP_CUTOFF x the pair's mean diameter."""
+        M = self.M
+        x, d = M.rcp_sites(np.ones(3), 500, seed=2, poly=0.3)
+        self.assertEqual(d.shape, (500,))
+        self.assertAlmostEqual(d.std() / d.mean(), 0.3, delta=0.05)
+        from scipy.spatial import cKDTree
+        pp = cKDTree(x, boxsize=1.0).query_pairs(d.max(), output_type="ndarray")
+        r = x[pp[:, 0]] - x[pp[:, 1]]
+        r = np.linalg.norm(r - np.round(r), axis=1)
+        self.assertGreater((r / ((d[pp[:, 0]] + d[pp[:, 1]]) / 2)).min(), 0.98)
+        self.assertGreater(np.sum(np.pi * d**3 / 6), 0.635)
+        s = M.build("solid", "solid", 1.0, (1, 1, 1), 5, periodic=True, packing="rcp", poly=0.3)
+        self.assertEqual(s["poly"], 0.3)
+        self.assertAlmostEqual(s["contact"], d.mean(), delta=0.1 * d.mean() + 0.02)
+        with self.assertRaises(ValueError):
+            M.build("solid", "solid", 1.0, (1, 1, 1), 5, periodic=True, poly=0.3)
+
     def test_fcc_sites_anisotropic(self):
         cube = self.M.fcc_sites(5)
         cube = cube[np.all(cube < [3, 5, 4], axis=1)]
