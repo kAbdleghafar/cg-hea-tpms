@@ -146,6 +146,18 @@ RCP_NU_FIT = 0.90                                  # (nu - 0.25) achieved / affi
 # Bond plasticity on the same bond yield strain: the RCP solid flows 8 % lower than FCC at 3-8 % strain
 # (Ti-6Al-4V settings, hardening 1 and 3 GPa, res 10 periodic), so its bond yield strains are x RCP_YIELD_FIT.
 RCP_YIELD_FIT = 1.08
+# Polydisperse packings (--poly): a periodic solid at poly 0.3 (res 8, 2x2x2 cells) gives E 0.961 and nu 0.336
+# with the factors above, so at poly 0.3 the stiffness factor is x 1.033 and RCP_NU_FIT 0.856 (linear in poly
+# in between, held beyond 0.3).
+POLY_REF, POLY_FIT, POLY_NU_FIT = 0.3, 1.033, 0.856
+
+
+def rcp_fits(poly=0.0):
+    """(stiffness factor, nu factor) of a random packing with diameter SD `poly`."""
+    w = min(max(poly, 0.0) / POLY_REF, 1.0)
+    return RCP_FIT * (1 + (POLY_FIT - 1) * w), RCP_NU_FIT + (POLY_NU_FIT - RCP_NU_FIT) * w
+
+
 RCP_BINS = 4                                       # bond types by rest length (volume term a_v ~ r0)
 
 
@@ -330,7 +342,8 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
     elif wall != "level":
         raise ValueError(f"--wall {wall}: level or constant")
     if packing in ("rcp", "shell"):
-        nu = 0.25 + (nu - 0.25) / RCP_NU_FIT
+        kfit, nufit = rcp_fits(poly)
+        nu = 0.25 + (nu - 0.25) / nufit
         yield_strain *= RCP_YIELD_FIT
     if voxels is not None:
         if periodic:
@@ -345,7 +358,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         pf = rcp_pairs(cKDTree(pos, boxsize=box), pos, dc, box)
         dfx = pos[pf[:, 0]] - pos[pf[:, 1]]
         dfx -= box * np.round(dfx / box)
-        kunit = 15 * box.prod() / np.sum(dfx**2) * RCP_FIT     # bond k per unit shear modulus
+        kunit = 15 * box.prod() / np.sum(dfx**2) * kfit        # bond k per unit shear modulus
     elif packing == "shell":                        # random packing that follows the sheet walls
         box = cells.astype(float)
         pos, dc = shell_sites(box, int(round(4 / a**3 * density * box.prod())), ms, twall, packing_seed,
@@ -354,7 +367,7 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         pf = rcp_pairs(cKDTree(pb, boxsize=1.0), pb, db, np.ones(3))
         dfx = pb[pf[:, 0]] - pb[pf[:, 1]]
         dfx -= np.round(dfx)
-        kunit = 15 / np.sum(dfx**2) * RCP_FIT
+        kunit = 15 / np.sum(dfx**2) * kfit
     elif packing == "fcc":
         if poly > 0:
             raise ValueError("--poly needs --packing rcp or shell")
