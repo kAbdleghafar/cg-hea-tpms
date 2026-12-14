@@ -8,6 +8,16 @@ its local shear strain, with the stress–strain curve drawn alongside.
 
 Full resolution: [meso_gyroid_3x3x3.mp4](meso_gyroid_3x3x3.mp4) (1280 × 720).
 
+The same run rendered with OVITO (ray-traced particles, OVITO's atomic shear strain 0–0.15):
+[meso_gyroid_3x3x3_ovito.mp4](meso_gyroid_3x3x3_ovito.mp4), made with
+
+```bash
+python3 examples/meso_render_ovito.py gyroid3 --vmax 0.15 --gif \
+    --title "Ti-Zr-Nb gyroid network, ρ 0.50, 3 × 3 × 3 cells" --out meso_gyroid_3x3x3_ovito
+```
+
+![The same run rendered with OVITO](meso_gyroid_3x3x3_ovito.gif)
+
 ## The animation in plain words
 
 **The model.** The lattice is built from about 54,000 tiny balls, each tied to its
