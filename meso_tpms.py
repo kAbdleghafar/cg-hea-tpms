@@ -464,6 +464,10 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
     # (FCC: k1 = mu a, k2 = k1 / 4, so E = 2.5 k1 / a), rescaled by the volumetric term's E factor when
     # nu != 0.25; the volumetric coefficient of a shell is a_v = c k r0
     m = a**3 / 4                                                   # rho_s = 1 (FCC number density)
+    # polydisperse packings: a_v = c k x each bond's own r0 (bpm/spring volume/r0, patch item 7); with c near
+    # -1 (non-yielding network) a type-mean r0 gives the shortest bonds of a wide r0 class negative stiffness
+    vr0 = poly > 0
+    rv = [1.0] * len(r0s) if vr0 else r0s
     overlay, G_o = None, 0.0
     if yield_strain > 0:                    # plastic springs + non-yielding (volumetric) springs
         G_o = hardening_shear(hardening, nu)
@@ -473,18 +477,18 @@ def build(surface="gyroid", phase="network", density=0.5, cells=(2, 2, 2), res=2
         if ko > 1e-12:
             kov = [ko * u for u in kunits]
             overlay = dict(k=kov, c=c_o, G_o=G_o,
-                           av=[c_o * kk * r for kk, r in zip(kov, r0s)] if abs(c_o) > 1e-9 else None)
+                           av=[c_o * kk * r for kk, r in zip(kov, rv)] if abs(c_o) > 1e-9 else None)
         w2 = (G_p + ko * (1 + abs(c_o))) * (zcnt * np.array(kunits)[:, None]).sum(0).max() / m
     else:
         c_vol, e_vol = nu_coefficients(nu)
         k = [0.4 / e_vol * u for u in kunits]
-        av = [c_vol * kk * r for kk, r in zip(k, r0s)] if c_vol else None
+        av = [c_vol * kk * r for kk, r in zip(k, rv)] if c_vol else None
         w2 = (zcnt * np.array(k)[:, None]).sum(0).max() * (1 + abs(c_vol)) / m
     gam = [zeta * 2 * np.sqrt(kk * m / 2) for kk in k]
     w = np.sqrt(w2)
     return dict(pos=pos, types=types, bonds=shells, a=a, m=m, k=k, gamma=gam, r0=r0s, shell_names=names,
                 packing=packing, packing_seed=packing_seed if packing != "fcc" else None, contact=dc,
-                wall=wall, wall_thickness=twall, poly=poly,
+                wall=wall, wall_thickness=twall, poly=poly, volume_r0=vr0,
                 av=av, nu=nu_t, nu_affine=nu, yield_strain=yield_strain, hardening=hardening, overlay=overlay,
                 yield_scatter=yield_scatter, yield_subtypes=yield_subtypes if yield_scatter > 0 else 1,
                 ecrit=break_strain if break_strain > 0 else 1e6, dt=0.1 / w, cells=cells.tolist(),
@@ -607,6 +611,8 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
                           f"{names[shell]}, non-yielding"))
     styles = list(dict.fromkeys(t[1] for t in table))
     vkw = " volume/factor yes" if s["av"] or (ov and ov["av"]) else ""
+    if vkw and s.get("volume_r0"):
+        vkw += " volume/r0 yes"                 # a_v per unit rest length (patched LAMMPS, item 7)
     if len(styles) > 1:
         bstyle = "hybrid " + " ".join(st + kw + (vkw if st == "bpm/spring" else "") for st in styles)
         coeffs = "\n".join(f"bond_coeff      {i + 1} {st} {c}       # {cm}" for i, (_, st, c, cm) in enumerate(table))

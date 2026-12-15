@@ -2,7 +2,7 @@ LAMMPS patch: BPM bonds under bond_style hybrid with neighbour-list rebuilds (ag
 the bugs are also in stable_22Jul2025). Apply in the LAMMPS source root with:
     patch -p1 < lammps-bpm-hybrid-history.patch
 then rebuild LAMMPS with the BPM package. Three fixes, all seen with hybrid bpm/spring/plastic + bpm/spring
-joining the same particle pairs (meso_tpms.py with --hardening), new options (4, 6) and an MPI deadlock fix (5):
+joining the same particle pairs (meso_tpms.py with --hardening), new options (4, 6, 7) and an MPI deadlock fix (5):
 
 1. History order (fix_bond_history.*, BondBPM::pre_compute). On the first bond compute the history array
    was filled with FixBondHistory::post_neighbor() while bond_style hybrid had swapped neighbor->bondlist to
@@ -52,19 +52,448 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
    gyroid cells reproduce runs without the keyword (failure strain identical; stress within 0.07 % of
    the peak before failure, round-off afterwards). See FINDINGS.md 5.9 for what it does and does not fix.
 
---- a/src/fix_bond_history.h
-+++ b/src/fix_bond_history.h
-@@ -58,6 +58,7 @@
-   // methods for bond style hybrid
-   void compress_history();
-   void uncompress_history();
-+  void post_neighbor_sublist();
+7. New keyword for bpm/spring: volume/r0 yes|no (default no, unchanged behaviour). With it the volume
+   coefficient a_v of bond_coeff is per unit rest length: each bond adds a_v r0 (pow(vol_sum/vol0_sum,
+   1/3) - 1 - e) with its own r0 instead of a_v per type. Needed for polydisperse packings (meso_tpms.py
+   --poly): a bond type then spans a wide range of r0, and with a_v = c k r0_type and c near -1 (the
+   non-yielding springs of --hardening) the shortest bonds of a type had negative stiffness and the solid
+   collapsed. Not stored in restart files (meso_tpms.py resume gives bond_style again). Checked:
+   monodisperse runs are bit-identical with the rebuilt binary; a polydisperse (SD 0.3) plastic solid
+   that went to -2 GPa under compression now matches the elastic one (328 vs 326 MPa at 0.3 %).
+
+--- a/src/BPM/bond_bpm.cpp
++++ b/src/BPM/bond_bpm.cpp
+@@ -60,6 +60,10 @@ BondBPM::BondBPM(LAMMPS *_lmp) :
+   overlay_flag = 0;
+   property_atom_flag = 0;
+   break_flag = 1;
++  break_compression_flag = 1;
++  triax_flag = 0;
++  triax_d = triax_ref = 0.0;
++  index_tvol = index_tvol0 = -1;
+   ignore_special_flag = 0;
+   nvalues = 0;
+   writedata = 0;
+@@ -269,6 +273,18 @@ void BondBPM::settings(int narg, char **arg)
+       if (iarg + 1 > narg) error->all(FLERR, "Illegal bond bpm command, missing option for break");
+       break_flag = utils::logical(FLERR, arg[iarg + 1], false, lmp);
+       iarg += 2;
++    } else if (strcmp(arg[iarg], "break/compression") == 0) {
++      if (iarg + 1 >= narg)
++        error->all(FLERR, "Illegal bond bpm command, missing option for break/compression");
++      break_compression_flag = utils::logical(FLERR, arg[iarg + 1], false, lmp);
++      iarg += 2;
++    } else if (strcmp(arg[iarg], "break/triax") == 0) {
++      if (iarg + 2 >= narg)
++        error->all(FLERR, "Illegal bond bpm command, break/triax needs D and ref");
++      triax_d = utils::numeric(FLERR, arg[iarg + 1], false, lmp);
++      triax_ref = utils::numeric(FLERR, arg[iarg + 2], false, lmp);
++      triax_flag = 1;
++      iarg += 3;
+     } else {
+       leftover_iarg.push_back(iarg);
+       iarg++;
+@@ -453,6 +469,12 @@ void BondBPM::process_broken(int i, int j)
+   // Manually search and remove from atom arrays
+   // need to remove in case special bonds arrays rebuilt
  
-   // if data is temporarily stored while the bond_atom array
-   // is being reordered, use map of vectors with pairs for keys
++  // list the bond history fixes now: under bond_style hybrid, a substyle initialized before
++  //   another BPM substyle created its history fix would otherwise not shift that fix's
++  //   per-atom history, misaligning it with the atom's bond list at the next reneighbor
++  histories = modify->get_fix_by_style("BOND_HISTORY");
++  n_histories = histories.size();
++
+   int m, n;
+   tagint *tag = atom->tag;
+   tagint **bond_atom = atom->bond_atom;
+@@ -541,8 +563,12 @@ void BondBPM::pre_compute()
+     // Calculate substyle-specific bond history data  and save to atom arrays
+     store_data();
+ 
+-    // Rebuild bondstore array
+-    fix_bond_history->post_neighbor();
++    // Rebuild bondstore array (in full-list order: under bond_style hybrid,
++    //   neighbor->bondlist is currently this substyle's sub-list)
++    if (hybrid_flag)
++      fix_bond_history->post_neighbor_sublist();
++    else
++      fix_bond_history->post_neighbor();
+   }
+ 
+   if (hybrid_flag) fix_bond_history->compress_history();
+@@ -637,3 +663,56 @@ void BondBPM::pack_z_ref(int n, int i, int j)
+   double *z = atom->dvector[index_z_ref];
+   output_data[n] = (z[i] + z[j]) * 0.5;
+ }
++
++/* ----------------------------------------------------------------------
++   break/triax: stress-state dependent break strain (patch, meso_tpms.py --break-triax).
++   Factor on ecrit for a stretched bond i1-i2 at strain e:
++     d   = ((vol_i1 + vol_i2) / (vol0_i1 + vol0_i2))^(1/3) - 1   local dilatation (per length) from
++           the per-atom bond volumes of bpm/spring volume/factor yes (d_vol, d_vol0)
++     eta = d / max(e, ecrit / 2)          strain triaxiality: 1 hydrostatic, ~0.1 uniaxial, 0 shear
++     factor = exp(-D (eta - ref)), kept within [0.5, 2.5]
++   As in Johnson-Cook type failure loci, a bond in a less tensile (sheared, compacted) neighbourhood
++   stretches further before it breaks. ref is the value at failure of the calibration tension bar.
++------------------------------------------------------------------------- */
++
++double BondBPM::ecrit_factor(int i1, int i2, double e, double ec)
++{
++  if (!triax_flag || e <= 0.0) return 1.0;
++  if (index_tvol < 0 || index_tvol0 < 0) {
++    int flag, cols;
++    index_tvol = atom->find_custom("vol", flag, cols);
++    index_tvol0 = atom->find_custom("vol0", flag, cols);
++    if (index_tvol < 0 || index_tvol0 < 0)
++      error->all(FLERR, "break/triax requires a bpm/spring bond style with volume/factor yes");
++  }
++  const double *vol = atom->dvector[index_tvol];
++  const double *vol0 = atom->dvector[index_tvol0];
++  const double v0 = vol0[i1] + vol0[i2];
++  const double v = vol[i1] + vol[i2];
++  if (v0 <= 0.0 || v <= 0.0) return 1.0;
++  const double d = cbrt(v / v0) - 1.0;
++  const double eta = d / ((e > 0.5 * ec) ? e : 0.5 * ec);
++  double fac = exp(-triax_d * (eta - triax_ref));
++  if (fac < 0.5) fac = 0.5;
++  if (fac > 2.5) fac = 2.5;
++  return fac;
++}
++
++void BondBPM::write_triax_settings(FILE *fp)
++{
++  fwrite(&triax_flag, sizeof(int), 1, fp);
++  fwrite(&triax_d, sizeof(double), 1, fp);
++  fwrite(&triax_ref, sizeof(double), 1, fp);
++}
++
++void BondBPM::read_triax_settings(FILE *fp)
++{
++  if (comm->me == 0) {
++    utils::sfread(FLERR, &triax_flag, sizeof(int), 1, fp, nullptr, error);
++    utils::sfread(FLERR, &triax_d, sizeof(double), 1, fp, nullptr, error);
++    utils::sfread(FLERR, &triax_ref, sizeof(double), 1, fp, nullptr, error);
++  }
++  MPI_Bcast(&triax_flag, 1, MPI_INT, 0, world);
++  MPI_Bcast(&triax_d, 1, MPI_DOUBLE, 0, world);
++  MPI_Bcast(&triax_ref, 1, MPI_DOUBLE, 0, world);
++}
+--- a/src/BPM/bond_bpm.h
++++ b/src/BPM/bond_bpm.h
+@@ -59,6 +59,13 @@ class BondBPM : public Bond {
+   double *output_data;
+ 
+   int property_atom_flag, nvalues, overlay_flag, break_flag, ignore_special_flag;
++  int break_compression_flag;    // 0: bonds break only when stretched past ecrit, not compressed
++  // break/triax D ref: ecrit scaled by exp(-D (eta - ref)), eta = local dilatation / bond strain
++  int triax_flag, index_tvol, index_tvol0;
++  double triax_d, triax_ref;
++  double ecrit_factor(int, int, double, double);
++  void write_triax_settings(FILE *);
++  void read_triax_settings(FILE *);
+   int index_x_ref, index_y_ref, index_z_ref;
+ 
+   int n_histories;
+--- a/src/BPM/bond_bpm_spring.cpp
++++ b/src/BPM/bond_bpm_spring.cpp
+@@ -47,6 +47,7 @@ BondBPMSpring::BondBPMSpring(LAMMPS *_lmp) :
+   smooth_flag = 1;
+   normalize_flag = 0;
+   volume_flag = 0;
++  volume_r0_flag = 0;
+   writedata = 0;
+ 
+   vol0_calculated = 0;
+@@ -140,6 +141,8 @@ void BondBPMSpring::compute(int eflag, int vflag)
+     }
+ 
+     bond_change_flag = calculate_vol();
++    // update_vol0() communicates: every rank must call it if any rank saw a change
++    MPI_Allreduce(MPI_IN_PLACE, &bond_change_flag, 1, MPI_INT, MPI_MAX, world);
+ 
+     if (!vol0_calculated) {
+       for (int i = 0; i < nmax; i++) vol0[i] = vol[i];
+@@ -206,7 +209,8 @@ void BondBPMSpring::compute(int eflag, int vflag)
+ 
+     e = (r - r0) / r0;
+ 
+-    if ((fabs(e) > ecrit[type]) && allow_breaks) {
++    const double ec = ecrit[type] * ecrit_factor(i1, i2, e, ecrit[type]);
++    if (((break_compression_flag ? fabs(e) : e) > ec) && allow_breaks) {
+       bondlist[n][2] = 0;
+       process_broken(i1, i2);
+ 
+@@ -232,7 +236,7 @@ void BondBPMSpring::compute(int eflag, int vflag)
+     if (volume_flag) {
+       vol_sum = vol[i1] + vol[i2];
+       vol0_sum = vol0[i1] + vol0[i2];
+-      fbond += av[type] * (pow(vol_sum / vol0_sum, invdim) - 1.0 - e);
++      fbond += av[type] * (volume_r0_flag ? r0 : 1.0) * (pow(vol_sum / vol0_sum, invdim) - 1.0 - e);
+     }
+ 
+     delvx = v[i1][0] - v[i2][0];
+@@ -242,8 +246,8 @@ void BondBPMSpring::compute(int eflag, int vflag)
+     fbond -= gamma[type] * dot * rinv;
+     fbond *= rinv;
+ 
+-    if (smooth_flag) {
+-      smooth = (r - r0) / (r0 * ecrit[type]);
++    if (smooth_flag && (break_compression_flag || r > r0)) {
++      smooth = (r - r0) / (r0 * ec);
+       smooth *= smooth;
+       smooth *= smooth;
+       smooth *= smooth;
+@@ -266,8 +270,11 @@ void BondBPMSpring::compute(int eflag, int vflag)
+     if (evflag) ev_tally(i1, i2, nlocal, newton_bond, ebond, fbond, delx, dely, delz);
+   }
+ 
+-  // Update vol0 to account for any broken bonds
+-  if (bond_change_flag) update_vol0();
++  // Update vol0 to account for any broken bonds (on all ranks if any rank broke one)
++  if (volume_flag) {
++    MPI_Allreduce(MPI_IN_PLACE, &bond_change_flag, 1, MPI_INT, MPI_MAX, world);
++    if (bond_change_flag) update_vol0();
++  }
+ 
+   post_compute();
+ }
+@@ -390,7 +397,8 @@ void BondBPMSpring::coeff(int narg, char **arg)
+     setflag[i] = 1;
+     count++;
+ 
+-    if (1.0 + ecrit[i] > max_stretch) max_stretch = 1.0 + ecrit[i];
++    const double emax = (triax_flag ? 2.5 : 1.0) * ecrit[i];    // break/triax: up to 2.5x
++    if (1.0 + emax > max_stretch) max_stretch = 1.0 + emax;
+   }
+ 
+   if (count == 0) error->all(FLERR, "Incorrect args for bond coefficients" + utils::errorurl(21));
+@@ -450,6 +458,13 @@ void BondBPMSpring::settings(int narg, char **arg)
+         comm_reverse = 0;
+       }
+ 
++      i += 1;
++    } else if (strcmp(arg[iarg], "volume/r0") == 0) {
++      // a_v of bond_coeff is per unit rest length: each bond uses a_v x its own r0 (not stored in
++      // restart files; give it again with bond_style when resuming)
++      if (iarg + 1 >= narg)
++        utils::missing_cmd_args(FLERR, "bond_style bpm/spring volume/r0", error);
++      volume_r0_flag = utils::logical(FLERR, arg[iarg + 1], false, lmp);
+       i += 1;
+     } else {
+       error->all(FLERR, "Illegal bond bpm command, invalid argument {}", arg[iarg]);
+@@ -507,8 +522,10 @@ void BondBPMSpring::write_restart_settings(FILE *fp)
+ {
+   fwrite(&smooth_flag, sizeof(int), 1, fp);
+   fwrite(&normalize_flag, sizeof(int), 1, fp);
++  fwrite(&break_compression_flag, sizeof(int), 1, fp);    // here: hybrid saves only settings
+   fwrite(&volume_flag, sizeof(int), 1, fp);
+   fwrite(&vol0_calculated, sizeof(int), 1, fp);
++  write_triax_settings(fp);
+ }
+ 
+ /* ----------------------------------------------------------------------
+@@ -520,13 +537,16 @@ void BondBPMSpring::read_restart_settings(FILE *fp)
+   if (comm->me == 0) {
+     utils::sfread(FLERR, &smooth_flag, sizeof(int), 1, fp, nullptr, error);
+     utils::sfread(FLERR, &normalize_flag, sizeof(int), 1, fp, nullptr, error);
++    utils::sfread(FLERR, &break_compression_flag, sizeof(int), 1, fp, nullptr, error);
+     utils::sfread(FLERR, &volume_flag, sizeof(int), 1, fp, nullptr, error);
+     utils::sfread(FLERR, &vol0_calculated, sizeof(int), 1, fp, nullptr, error);
+   }
+   MPI_Bcast(&smooth_flag, 1, MPI_INT, 0, world);
+   MPI_Bcast(&normalize_flag, 1, MPI_INT, 0, world);
++  MPI_Bcast(&break_compression_flag, 1, MPI_INT, 0, world);
+   MPI_Bcast(&volume_flag, 1, MPI_INT, 0, world);
+   MPI_Bcast(&vol0_calculated, 1, MPI_INT, 0, world);
++  read_triax_settings(fp);
+ }
+ 
+ /* ---------------------------------------------------------------------- */
+@@ -564,7 +584,7 @@ double BondBPMSpring::single(int type, double rsq, int i, int j, double &fforce)
+     double *vol = atom->dvector[index_vol];
+     double vol_sum = vol[i] + vol[j];
+     double vol0_sum = vol0[i] + vol0[j];
+-    fforce += av[type] * (pow(vol_sum / vol0_sum, invdim) - 1.0 - e);
++    fforce += av[type] * (volume_r0_flag ? r0 : 1.0) * (pow(vol_sum / vol0_sum, invdim) - 1.0 - e);
+   }
+ 
+   double **x = atom->x;
+@@ -579,7 +599,7 @@ double BondBPMSpring::single(int type, double rsq, int i, int j, double &fforce)
+   fforce -= gamma[type] * dot * rinv;
+   fforce *= rinv;
+ 
+-  if (smooth_flag) {
++  if (smooth_flag && (break_compression_flag || r > r0)) {
+     double smooth = (r - r0) / (r0 * ecrit[type]);
+     smooth *= smooth;
+     smooth *= smooth;
+--- a/src/BPM/bond_bpm_spring.h
++++ b/src/BPM/bond_bpm_spring.h
+@@ -45,7 +45,7 @@ class BondBPMSpring : public BondBPM {
+ 
+  protected:
+   double *k, *av, *ecrit, *gamma;
+-  int smooth_flag, normalize_flag, volume_flag;
++  int smooth_flag, normalize_flag, volume_flag, volume_r0_flag;
+ 
+   int index_vol, index_vol0, vol0_calculated, comm_stage, nmax;
+   char *id_fix_property_bond;
+--- a/src/BPM/bond_bpm_spring_plastic.cpp
++++ b/src/BPM/bond_bpm_spring_plastic.cpp
+@@ -178,7 +178,8 @@ void BondBPMSpringPlastic::compute(int eflag, int vflag)
+ 
+     e = (r - r0) / r0;
+ 
+-    if ((fabs(e) > ecrit[type]) && allow_breaks) {
++    const double ec = ecrit[type] * ecrit_factor(i1, i2, e, ecrit[type]);
++    if (((break_compression_flag ? fabs(e) : e) > ec) && allow_breaks) {
+       bondlist[n][2] = 0;
+       process_broken(i1, i2);
+       continue;
+@@ -207,8 +208,8 @@ void BondBPMSpringPlastic::compute(int eflag, int vflag)
+     fbond -= gamma[type] * dot * rinv;
+     fbond *= rinv;
+ 
+-    if (smooth_flag) {
+-      smooth = (r - r0) / (r0 * ecrit[type]);
++    if (smooth_flag && (break_compression_flag || r > r0)) {
++      smooth = (r - r0) / (r0 * ec);
+       smooth *= smooth;
+       smooth *= smooth;
+       smooth *= smooth;
+@@ -277,7 +278,8 @@ void BondBPMSpringPlastic::coeff(int narg, char **arg)
+     setflag[i] = 1;
+     count++;
+ 
+-    if (1.0 + ecrit[i] > max_stretch) max_stretch = 1.0 + ecrit[i];
++    const double emax = (triax_flag ? 2.5 : 1.0) * ecrit[i];    // break/triax: up to 2.5x
++    if (1.0 + emax > max_stretch) max_stretch = 1.0 + emax;
+   }
+ 
+   if (count == 0) error->all(FLERR, "Incorrect args for bond coefficients" + utils::errorurl(21));
+@@ -370,6 +372,8 @@ void BondBPMSpringPlastic::write_restart_settings(FILE *fp)
+ {
+   fwrite(&smooth_flag, sizeof(int), 1, fp);
+   fwrite(&normalize_flag, sizeof(int), 1, fp);
++  fwrite(&break_compression_flag, sizeof(int), 1, fp);    // here: hybrid saves only settings
++  write_triax_settings(fp);
+ }
+ 
+ /* ----------------------------------------------------------------------
+@@ -381,9 +385,12 @@ void BondBPMSpringPlastic::read_restart_settings(FILE *fp)
+   if (comm->me == 0) {
+     utils::sfread(FLERR, &smooth_flag, sizeof(int), 1, fp, nullptr, error);
+     utils::sfread(FLERR, &normalize_flag, sizeof(int), 1, fp, nullptr, error);
++    utils::sfread(FLERR, &break_compression_flag, sizeof(int), 1, fp, nullptr, error);
+   }
+   MPI_Bcast(&smooth_flag, 1, MPI_INT, 0, world);
+   MPI_Bcast(&normalize_flag, 1, MPI_INT, 0, world);
++  MPI_Bcast(&break_compression_flag, 1, MPI_INT, 0, world);
++  read_triax_settings(fp);
+ }
+ 
+ /* ---------------------------------------------------------------------- */
+@@ -434,7 +441,7 @@ double BondBPMSpringPlastic::single(int type, double rsq, int i, int j, double &
+   fforce -= gamma[type] * dot * rinv;
+   fforce *= rinv;
+ 
+-  if (smooth_flag) {
++  if (smooth_flag && (break_compression_flag || r > r0)) {
+     double smooth = (r0 != 0.0) ? (r - r0) / (r0 * ecrit[type]) : 0.0;
+     smooth *= smooth;
+     smooth *= smooth;
+--- a/src/BPM/fix_update_special_bonds.cpp
++++ b/src/BPM/fix_update_special_bonds.cpp
+@@ -78,6 +78,18 @@ void FixUpdateSpecialBonds::setup(int /*vflag*/)
+   // Implies neighbor->special_flag = [X, 2, 1, 1]
+ }
+ 
++/* ----------------------------------------------------------------------
++  true if owned atom k still has an intact bond to atom tagk (broken bonds
++  are already removed from the atom's bond arrays by BondBPM::process_broken)
++------------------------------------------------------------------------- */
++
++static bool bonded(Atom *atom, int k, tagint tagk)
++{
++  for (int b = 0; b < atom->num_bond[k]; b++)
++    if (atom->bond_atom[k][b] == tagk && atom->bond_type[k][b] > 0) return true;
++  return false;
++}
++
+ /* ----------------------------------------------------------------------
+   Update special bond list and atom bond arrays, empty broken/created lists
+ ------------------------------------------------------------------------- */
+@@ -92,6 +104,10 @@ void FixUpdateSpecialBonds::pre_exchange()
+   int **nspecial = atom->nspecial;
+   tagint **special = atom->special;
+ 
++  // a pair can be joined by several bonds (e.g. two BPM substyles under bond_style hybrid):
++  // it stays special while any of them is intact, and may have been removed already
++  auto still_bonded = [this](int k, tagint tagk) { return bonded(atom, k, tagk); };
++
+   for (auto const &it : broken_pairs) {
+     tagi = it.first;
+     tagj = it.second;
+@@ -102,26 +118,28 @@ void FixUpdateSpecialBonds::pre_exchange()
+     // remove i from special bond list for atom j and vice versa
+     // ignore n2, n3 since 1-3, 1-4 special factors required to be 1.0
+     // assume ghosts don't need special information
+-    if (i < nlocal) {
++    if (i >= 0 && i < nlocal && !still_bonded(i, tagj)) {
+       slist = special[i];
+       n1 = nspecial[i][0];
+       for (m = 0; m < n1; m++)
+         if (slist[m] == tagj) break;
+-      if (m == n1) error->one(FLERR, "Special bond {} {} not found", tagi, tagj);
+-      for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
+-      nspecial[i][0]--;
+-      nspecial[i][1] = nspecial[i][2] = nspecial[i][0];
++      if (m < n1) {    // else already removed: a pair with several bonds that all broke
++        for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
++        nspecial[i][0]--;
++        nspecial[i][1] = nspecial[i][2] = nspecial[i][0];
++      }
+     }
+ 
+-    if (j < nlocal) {
++    if (j >= 0 && j < nlocal && !still_bonded(j, tagi)) {
+       slist = special[j];
+       n1 = nspecial[j][0];
+       for (m = 0; m < n1; m++)
+         if (slist[m] == tagi) break;
+-      if (m == n1) error->one(FLERR, "Special bond {} {} not found", tagi, tagj);
+-      for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
+-      nspecial[j][0]--;
+-      nspecial[j][1] = nspecial[j][2] = nspecial[j][0];
++      if (m < n1) {    // else already removed: a pair with several bonds that all broke
++        for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
++        nspecial[j][0]--;
++        nspecial[j][1] = nspecial[j][2] = nspecial[j][0];
++      }
+     }
+   }
+ 
+@@ -195,7 +213,7 @@ void FixUpdateSpecialBonds::pre_force(int /*vflag*/)
+       i2 = atom->map(tag2);
+ 
+       // Loop through atoms of owned atoms i j
+-      if (i1 < nlocal) {
++      if (i1 >= 0 && i1 < nlocal && !bonded(atom, i1, tag2)) {
+         jlist = firstneigh[i1];
+         jnum = numneigh[i1];
+         for (jj = 0; jj < jnum; jj++) {
+@@ -205,7 +223,7 @@ void FixUpdateSpecialBonds::pre_force(int /*vflag*/)
+         }
+       }
+ 
+-      if (i2 < nlocal) {
++      if (i2 >= 0 && i2 < nlocal && !bonded(atom, i2, tag1)) {
+         jlist = firstneigh[i2];
+         jnum = numneigh[i2];
+         for (jj = 0; jj < jnum; jj++) {
 --- a/src/fix_bond_history.cpp
 +++ b/src/fix_bond_history.cpp
-@@ -455,3 +455,63 @@
+@@ -455,3 +455,63 @@ void FixBondHistory::clear_cache()
  {
    cached_histories.clear();
  }
@@ -128,382 +557,13 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
 +
 +  updated_bond_flag = 1;
 +}
---- a/src/BPM/bond_bpm.h
-+++ b/src/BPM/bond_bpm.h
-@@ -59,6 +59,13 @@
-   double *output_data;
+--- a/src/fix_bond_history.h
++++ b/src/fix_bond_history.h
+@@ -58,6 +58,7 @@ class FixBondHistory : public Fix {
+   // methods for bond style hybrid
+   void compress_history();
+   void uncompress_history();
++  void post_neighbor_sublist();
  
-   int property_atom_flag, nvalues, overlay_flag, break_flag, ignore_special_flag;
-+  int break_compression_flag;    // 0: bonds break only when stretched past ecrit, not compressed
-+  // break/triax D ref: ecrit scaled by exp(-D (eta - ref)), eta = local dilatation / bond strain
-+  int triax_flag, index_tvol, index_tvol0;
-+  double triax_d, triax_ref;
-+  double ecrit_factor(int, int, double, double);
-+  void write_triax_settings(FILE *);
-+  void read_triax_settings(FILE *);
-   int index_x_ref, index_y_ref, index_z_ref;
- 
-   int n_histories;
---- a/src/BPM/bond_bpm.cpp
-+++ b/src/BPM/bond_bpm.cpp
-@@ -60,6 +60,10 @@
-   overlay_flag = 0;
-   property_atom_flag = 0;
-   break_flag = 1;
-+  break_compression_flag = 1;
-+  triax_flag = 0;
-+  triax_d = triax_ref = 0.0;
-+  index_tvol = index_tvol0 = -1;
-   ignore_special_flag = 0;
-   nvalues = 0;
-   writedata = 0;
-@@ -269,6 +273,18 @@
-       if (iarg + 1 > narg) error->all(FLERR, "Illegal bond bpm command, missing option for break");
-       break_flag = utils::logical(FLERR, arg[iarg + 1], false, lmp);
-       iarg += 2;
-+    } else if (strcmp(arg[iarg], "break/compression") == 0) {
-+      if (iarg + 1 >= narg)
-+        error->all(FLERR, "Illegal bond bpm command, missing option for break/compression");
-+      break_compression_flag = utils::logical(FLERR, arg[iarg + 1], false, lmp);
-+      iarg += 2;
-+    } else if (strcmp(arg[iarg], "break/triax") == 0) {
-+      if (iarg + 2 >= narg)
-+        error->all(FLERR, "Illegal bond bpm command, break/triax needs D and ref");
-+      triax_d = utils::numeric(FLERR, arg[iarg + 1], false, lmp);
-+      triax_ref = utils::numeric(FLERR, arg[iarg + 2], false, lmp);
-+      triax_flag = 1;
-+      iarg += 3;
-     } else {
-       leftover_iarg.push_back(iarg);
-       iarg++;
-@@ -453,6 +469,12 @@
-   // Manually search and remove from atom arrays
-   // need to remove in case special bonds arrays rebuilt
- 
-+  // list the bond history fixes now: under bond_style hybrid, a substyle initialized before
-+  //   another BPM substyle created its history fix would otherwise not shift that fix's
-+  //   per-atom history, misaligning it with the atom's bond list at the next reneighbor
-+  histories = modify->get_fix_by_style("BOND_HISTORY");
-+  n_histories = histories.size();
-+
-   int m, n;
-   tagint *tag = atom->tag;
-   tagint **bond_atom = atom->bond_atom;
-@@ -541,8 +563,12 @@
-     // Calculate substyle-specific bond history data  and save to atom arrays
-     store_data();
- 
--    // Rebuild bondstore array
--    fix_bond_history->post_neighbor();
-+    // Rebuild bondstore array (in full-list order: under bond_style hybrid,
-+    //   neighbor->bondlist is currently this substyle's sub-list)
-+    if (hybrid_flag)
-+      fix_bond_history->post_neighbor_sublist();
-+    else
-+      fix_bond_history->post_neighbor();
-   }
- 
-   if (hybrid_flag) fix_bond_history->compress_history();
-@@ -637,3 +663,56 @@
-   double *z = atom->dvector[index_z_ref];
-   output_data[n] = (z[i] + z[j]) * 0.5;
- }
-+
-+/* ----------------------------------------------------------------------
-+   break/triax: stress-state dependent break strain (patch, meso_tpms.py --break-triax).
-+   Factor on ecrit for a stretched bond i1-i2 at strain e:
-+     d   = ((vol_i1 + vol_i2) / (vol0_i1 + vol0_i2))^(1/3) - 1   local dilatation (per length) from
-+           the per-atom bond volumes of bpm/spring volume/factor yes (d_vol, d_vol0)
-+     eta = d / max(e, ecrit / 2)          strain triaxiality: 1 hydrostatic, ~0.1 uniaxial, 0 shear
-+     factor = exp(-D (eta - ref)), kept within [0.5, 2.5]
-+   As in Johnson-Cook type failure loci, a bond in a less tensile (sheared, compacted) neighbourhood
-+   stretches further before it breaks. ref is the value at failure of the calibration tension bar.
-+------------------------------------------------------------------------- */
-+
-+double BondBPM::ecrit_factor(int i1, int i2, double e, double ec)
-+{
-+  if (!triax_flag || e <= 0.0) return 1.0;
-+  if (index_tvol < 0 || index_tvol0 < 0) {
-+    int flag, cols;
-+    index_tvol = atom->find_custom("vol", flag, cols);
-+    index_tvol0 = atom->find_custom("vol0", flag, cols);
-+    if (index_tvol < 0 || index_tvol0 < 0)
-+      error->all(FLERR, "break/triax requires a bpm/spring bond style with volume/factor yes");
-+  }
-+  const double *vol = atom->dvector[index_tvol];
-+  const double *vol0 = atom->dvector[index_tvol0];
-+  const double v0 = vol0[i1] + vol0[i2];
-+  const double v = vol[i1] + vol[i2];
-+  if (v0 <= 0.0 || v <= 0.0) return 1.0;
-+  const double d = cbrt(v / v0) - 1.0;
-+  const double eta = d / ((e > 0.5 * ec) ? e : 0.5 * ec);
-+  double fac = exp(-triax_d * (eta - triax_ref));
-+  if (fac < 0.5) fac = 0.5;
-+  if (fac > 2.5) fac = 2.5;
-+  return fac;
-+}
-+
-+void BondBPM::write_triax_settings(FILE *fp)
-+{
-+  fwrite(&triax_flag, sizeof(int), 1, fp);
-+  fwrite(&triax_d, sizeof(double), 1, fp);
-+  fwrite(&triax_ref, sizeof(double), 1, fp);
-+}
-+
-+void BondBPM::read_triax_settings(FILE *fp)
-+{
-+  if (comm->me == 0) {
-+    utils::sfread(FLERR, &triax_flag, sizeof(int), 1, fp, nullptr, error);
-+    utils::sfread(FLERR, &triax_d, sizeof(double), 1, fp, nullptr, error);
-+    utils::sfread(FLERR, &triax_ref, sizeof(double), 1, fp, nullptr, error);
-+  }
-+  MPI_Bcast(&triax_flag, 1, MPI_INT, 0, world);
-+  MPI_Bcast(&triax_d, 1, MPI_DOUBLE, 0, world);
-+  MPI_Bcast(&triax_ref, 1, MPI_DOUBLE, 0, world);
-+}
---- a/src/BPM/bond_bpm_spring.cpp
-+++ b/src/BPM/bond_bpm_spring.cpp
-@@ -140,6 +140,8 @@
-     }
- 
-     bond_change_flag = calculate_vol();
-+    // update_vol0() communicates: every rank must call it if any rank saw a change
-+    MPI_Allreduce(MPI_IN_PLACE, &bond_change_flag, 1, MPI_INT, MPI_MAX, world);
- 
-     if (!vol0_calculated) {
-       for (int i = 0; i < nmax; i++) vol0[i] = vol[i];
-@@ -206,7 +208,8 @@
- 
-     e = (r - r0) / r0;
- 
--    if ((fabs(e) > ecrit[type]) && allow_breaks) {
-+    const double ec = ecrit[type] * ecrit_factor(i1, i2, e, ecrit[type]);
-+    if (((break_compression_flag ? fabs(e) : e) > ec) && allow_breaks) {
-       bondlist[n][2] = 0;
-       process_broken(i1, i2);
- 
-@@ -242,8 +245,8 @@
-     fbond -= gamma[type] * dot * rinv;
-     fbond *= rinv;
- 
--    if (smooth_flag) {
--      smooth = (r - r0) / (r0 * ecrit[type]);
-+    if (smooth_flag && (break_compression_flag || r > r0)) {
-+      smooth = (r - r0) / (r0 * ec);
-       smooth *= smooth;
-       smooth *= smooth;
-       smooth *= smooth;
-@@ -266,8 +269,11 @@
-     if (evflag) ev_tally(i1, i2, nlocal, newton_bond, ebond, fbond, delx, dely, delz);
-   }
- 
--  // Update vol0 to account for any broken bonds
--  if (bond_change_flag) update_vol0();
-+  // Update vol0 to account for any broken bonds (on all ranks if any rank broke one)
-+  if (volume_flag) {
-+    MPI_Allreduce(MPI_IN_PLACE, &bond_change_flag, 1, MPI_INT, MPI_MAX, world);
-+    if (bond_change_flag) update_vol0();
-+  }
- 
-   post_compute();
- }
-@@ -390,7 +396,8 @@
-     setflag[i] = 1;
-     count++;
- 
--    if (1.0 + ecrit[i] > max_stretch) max_stretch = 1.0 + ecrit[i];
-+    const double emax = (triax_flag ? 2.5 : 1.0) * ecrit[i];    // break/triax: up to 2.5x
-+    if (1.0 + emax > max_stretch) max_stretch = 1.0 + emax;
-   }
- 
-   if (count == 0) error->all(FLERR, "Incorrect args for bond coefficients" + utils::errorurl(21));
-@@ -507,8 +514,10 @@
- {
-   fwrite(&smooth_flag, sizeof(int), 1, fp);
-   fwrite(&normalize_flag, sizeof(int), 1, fp);
-+  fwrite(&break_compression_flag, sizeof(int), 1, fp);    // here: hybrid saves only settings
-   fwrite(&volume_flag, sizeof(int), 1, fp);
-   fwrite(&vol0_calculated, sizeof(int), 1, fp);
-+  write_triax_settings(fp);
- }
- 
- /* ----------------------------------------------------------------------
-@@ -520,13 +529,16 @@
-   if (comm->me == 0) {
-     utils::sfread(FLERR, &smooth_flag, sizeof(int), 1, fp, nullptr, error);
-     utils::sfread(FLERR, &normalize_flag, sizeof(int), 1, fp, nullptr, error);
-+    utils::sfread(FLERR, &break_compression_flag, sizeof(int), 1, fp, nullptr, error);
-     utils::sfread(FLERR, &volume_flag, sizeof(int), 1, fp, nullptr, error);
-     utils::sfread(FLERR, &vol0_calculated, sizeof(int), 1, fp, nullptr, error);
-   }
-   MPI_Bcast(&smooth_flag, 1, MPI_INT, 0, world);
-   MPI_Bcast(&normalize_flag, 1, MPI_INT, 0, world);
-+  MPI_Bcast(&break_compression_flag, 1, MPI_INT, 0, world);
-   MPI_Bcast(&volume_flag, 1, MPI_INT, 0, world);
-   MPI_Bcast(&vol0_calculated, 1, MPI_INT, 0, world);
-+  read_triax_settings(fp);
- }
- 
- /* ---------------------------------------------------------------------- */
-@@ -579,7 +591,7 @@
-   fforce -= gamma[type] * dot * rinv;
-   fforce *= rinv;
- 
--  if (smooth_flag) {
-+  if (smooth_flag && (break_compression_flag || r > r0)) {
-     double smooth = (r - r0) / (r0 * ecrit[type]);
-     smooth *= smooth;
-     smooth *= smooth;
---- a/src/BPM/bond_bpm_spring_plastic.cpp
-+++ b/src/BPM/bond_bpm_spring_plastic.cpp
-@@ -178,7 +178,8 @@
- 
-     e = (r - r0) / r0;
- 
--    if ((fabs(e) > ecrit[type]) && allow_breaks) {
-+    const double ec = ecrit[type] * ecrit_factor(i1, i2, e, ecrit[type]);
-+    if (((break_compression_flag ? fabs(e) : e) > ec) && allow_breaks) {
-       bondlist[n][2] = 0;
-       process_broken(i1, i2);
-       continue;
-@@ -207,8 +208,8 @@
-     fbond -= gamma[type] * dot * rinv;
-     fbond *= rinv;
- 
--    if (smooth_flag) {
--      smooth = (r - r0) / (r0 * ecrit[type]);
-+    if (smooth_flag && (break_compression_flag || r > r0)) {
-+      smooth = (r - r0) / (r0 * ec);
-       smooth *= smooth;
-       smooth *= smooth;
-       smooth *= smooth;
-@@ -277,7 +278,8 @@
-     setflag[i] = 1;
-     count++;
- 
--    if (1.0 + ecrit[i] > max_stretch) max_stretch = 1.0 + ecrit[i];
-+    const double emax = (triax_flag ? 2.5 : 1.0) * ecrit[i];    // break/triax: up to 2.5x
-+    if (1.0 + emax > max_stretch) max_stretch = 1.0 + emax;
-   }
- 
-   if (count == 0) error->all(FLERR, "Incorrect args for bond coefficients" + utils::errorurl(21));
-@@ -370,6 +372,8 @@
- {
-   fwrite(&smooth_flag, sizeof(int), 1, fp);
-   fwrite(&normalize_flag, sizeof(int), 1, fp);
-+  fwrite(&break_compression_flag, sizeof(int), 1, fp);    // here: hybrid saves only settings
-+  write_triax_settings(fp);
- }
- 
- /* ----------------------------------------------------------------------
-@@ -381,9 +385,12 @@
-   if (comm->me == 0) {
-     utils::sfread(FLERR, &smooth_flag, sizeof(int), 1, fp, nullptr, error);
-     utils::sfread(FLERR, &normalize_flag, sizeof(int), 1, fp, nullptr, error);
-+    utils::sfread(FLERR, &break_compression_flag, sizeof(int), 1, fp, nullptr, error);
-   }
-   MPI_Bcast(&smooth_flag, 1, MPI_INT, 0, world);
-   MPI_Bcast(&normalize_flag, 1, MPI_INT, 0, world);
-+  MPI_Bcast(&break_compression_flag, 1, MPI_INT, 0, world);
-+  read_triax_settings(fp);
- }
- 
- /* ---------------------------------------------------------------------- */
-@@ -434,7 +441,7 @@
-   fforce -= gamma[type] * dot * rinv;
-   fforce *= rinv;
- 
--  if (smooth_flag) {
-+  if (smooth_flag && (break_compression_flag || r > r0)) {
-     double smooth = (r0 != 0.0) ? (r - r0) / (r0 * ecrit[type]) : 0.0;
-     smooth *= smooth;
-     smooth *= smooth;
---- a/src/BPM/fix_update_special_bonds.cpp
-+++ b/src/BPM/fix_update_special_bonds.cpp
-@@ -79,6 +79,18 @@
- }
- 
- /* ----------------------------------------------------------------------
-+  true if owned atom k still has an intact bond to atom tagk (broken bonds
-+  are already removed from the atom's bond arrays by BondBPM::process_broken)
-+------------------------------------------------------------------------- */
-+
-+static bool bonded(Atom *atom, int k, tagint tagk)
-+{
-+  for (int b = 0; b < atom->num_bond[k]; b++)
-+    if (atom->bond_atom[k][b] == tagk && atom->bond_type[k][b] > 0) return true;
-+  return false;
-+}
-+
-+/* ----------------------------------------------------------------------
-   Update special bond list and atom bond arrays, empty broken/created lists
- ------------------------------------------------------------------------- */
- 
-@@ -92,6 +104,10 @@
-   int **nspecial = atom->nspecial;
-   tagint **special = atom->special;
- 
-+  // a pair can be joined by several bonds (e.g. two BPM substyles under bond_style hybrid):
-+  // it stays special while any of them is intact, and may have been removed already
-+  auto still_bonded = [this](int k, tagint tagk) { return bonded(atom, k, tagk); };
-+
-   for (auto const &it : broken_pairs) {
-     tagi = it.first;
-     tagj = it.second;
-@@ -102,26 +118,28 @@
-     // remove i from special bond list for atom j and vice versa
-     // ignore n2, n3 since 1-3, 1-4 special factors required to be 1.0
-     // assume ghosts don't need special information
--    if (i < nlocal) {
-+    if (i >= 0 && i < nlocal && !still_bonded(i, tagj)) {
-       slist = special[i];
-       n1 = nspecial[i][0];
-       for (m = 0; m < n1; m++)
-         if (slist[m] == tagj) break;
--      if (m == n1) error->one(FLERR, "Special bond {} {} not found", tagi, tagj);
--      for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
--      nspecial[i][0]--;
--      nspecial[i][1] = nspecial[i][2] = nspecial[i][0];
-+      if (m < n1) {    // else already removed: a pair with several bonds that all broke
-+        for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
-+        nspecial[i][0]--;
-+        nspecial[i][1] = nspecial[i][2] = nspecial[i][0];
-+      }
-     }
- 
--    if (j < nlocal) {
-+    if (j >= 0 && j < nlocal && !still_bonded(j, tagi)) {
-       slist = special[j];
-       n1 = nspecial[j][0];
-       for (m = 0; m < n1; m++)
-         if (slist[m] == tagi) break;
--      if (m == n1) error->one(FLERR, "Special bond {} {} not found", tagi, tagj);
--      for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
--      nspecial[j][0]--;
--      nspecial[j][1] = nspecial[j][2] = nspecial[j][0];
-+      if (m < n1) {    // else already removed: a pair with several bonds that all broke
-+        for (; m < n1 - 1; m++) slist[m] = slist[m + 1];
-+        nspecial[j][0]--;
-+        nspecial[j][1] = nspecial[j][2] = nspecial[j][0];
-+      }
-     }
-   }
- 
-@@ -195,7 +213,7 @@
-       i2 = atom->map(tag2);
- 
-       // Loop through atoms of owned atoms i j
--      if (i1 < nlocal) {
-+      if (i1 >= 0 && i1 < nlocal && !bonded(atom, i1, tag2)) {
-         jlist = firstneigh[i1];
-         jnum = numneigh[i1];
-         for (jj = 0; jj < jnum; jj++) {
-@@ -205,7 +223,7 @@
-         }
-       }
- 
--      if (i2 < nlocal) {
-+      if (i2 >= 0 && i2 < nlocal && !bonded(atom, i2, tag1)) {
-         jlist = firstneigh[i2];
-         jnum = numneigh[i2];
-         for (jj = 0; jj < jnum; jj++) {
+   // if data is temporarily stored while the bond_atom array
+   // is being reordered, use map of vectors with pairs for keys
