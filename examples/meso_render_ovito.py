@@ -13,6 +13,7 @@ Pipeline (the same steps as in the OVITO desktop program):
   4. Grip particles (type 2, 3) grey
   5. --cracks: particles that lost >= 1/3 of their initial bonds (c_nb vs frame 0) magenta
   6. Particles with no bonds left (single loose particles) removed; --keep-free keeps them
+  7. --replicate NX NY NZ (periodic runs): copies of the cell side by side, after the strain is computed
 
     pip install ovito                       # OVITO Python module (free)
     apt install mesa-vulkan-drivers         # software Vulkan driver, if the machine has no GPU
@@ -45,7 +46,7 @@ GREY = (0.62, 0.64, 0.66)
 CRACK = (1.0, 0.0, 0.85)
 
 
-def build_pipeline(run, a, vmax, cracks, keep_free, cmap):
+def build_pipeline(run, a, vmax, cracks, keep_free, cmap, replicate=None):
     from ovito.io import import_file
     from ovito.modifiers import (AssignColorModifier, AtomicStrainModifier, ColorCodingModifier,
                                  ComputePropertyModifier, DeleteSelectedModifier,
@@ -74,6 +75,9 @@ def build_pipeline(run, a, vmax, cracks, keep_free, cmap):
         if not keep_free:
             m.append(ExpressionSelectionModifier(expression="c_nb == 0"))
             m.append(DeleteSelectedModifier())
+    if replicate and any(n > 1 for n in replicate):
+        from ovito.modifiers import ReplicateModifier
+        m.append(ReplicateModifier(num_x=replicate[0], num_y=replicate[1], num_z=replicate[2], adjust_box=True))
     return pipe, cc, has_nb
 
 
@@ -143,7 +147,10 @@ def main(argv=None):
     p.add_argument("--fov", type=float, default=35, help="perspective field of view, degrees (35)")
     p.add_argument("--zoom", type=float, default=0.95, help="zoom relative to OVITO's zoom-all view (0.95)")
     p.add_argument("--radius", type=float, default=1.0,
-                   help="particle radius as a share of half the neighbour distance a/sqrt(2) (1.0)")
+                   help="particle radius as a share of half the contact distance (FCC: a/sqrt(2); random "
+                        "packings: their contact diameter from meso.json) (1.0)")
+    p.add_argument("--replicate", nargs=3, type=int, metavar=("NX", "NY", "NZ"),
+                   help="periodic runs: show NX x NY x NZ copies of the cell (e.g. 2 2 2)")
     p.add_argument("--size", nargs=2, type=int, default=[1280, 720], help="frame size in pixels (1280 720)")
     p.add_argument("--background", choices=["white", "dark"], default="white",
                    help="render background: white (OVITO's default for images) or dark grey")
@@ -197,13 +204,15 @@ def main(argv=None):
     title = (a.title or title).replace(": mesoscale compression", "")
     subtitle = a.subtitle or subtitle
 
-    pipe, cc, has_nb = build_pipeline(a.run, spacing, a.vmax, a.cracks, a.keep_free, a.cmap)
+    if a.replicate and not meta.get("periodic"):
+        sys.exit("--replicate needs a periodic run")
+    pipe, cc, has_nb = build_pipeline(a.run, spacing, a.vmax, a.cracks, a.keep_free, a.cmap, a.replicate)
     d0 = pipe.compute(0)
     lat0 = np.asarray(d0.particles.positions)
-    nb_total0 = float(np.sum(d0.particles["c_nb"])) if has_nb else None
+    nb_total0 = float(np.sum(pipe.source.compute(0).particles["c_nb"])) if has_nb else None
     pipe.add_to_scene()
     src = pipe.source.data
-    src.particles_.vis.radius = a.radius * 0.5 * spacing / math.sqrt(2)
+    src.particles_.vis.radius = a.radius * 0.5 * (meta.get("contact") or spacing / math.sqrt(2))
     if meta.get("periodic"):
         src.cell_.vis.rendering_color = dim
         src.cell_.vis.line_width = 0.08 * spacing
