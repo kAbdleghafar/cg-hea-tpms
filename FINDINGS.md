@@ -452,7 +452,7 @@ All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
    ranks matches the serial run exactly to 10 % strain.
 6. **New keyword `break/triax D REF`:** stress-state dependent break strain (section 5.9).
 7. **New keyword `volume/r0 yes`:** the volume term per unit rest length, each bond with its own r0
-   (needed by `--poly`; monodisperse runs are bit-identical).
+   (needed by `--poly`; monodisperse runs are bit-identical; kept in restart files).
 
 With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--checkpoint` /
 `resume` match an uninterrupted run to 0.03 %.

@@ -890,6 +890,8 @@ with `checks.py` and `hardening_sensitivity.py`.
 | `--nu 0.37` | Poisson ratio other than 0.25. Pair springs always give C₁₂ = C₄₄ (Cauchy), hence ν = 0.25. The many-body volumetric term of `bpm/spring` (`volume/factor`, a_v = c·k·r₀) changes only the shear stiffness: G = 1 + c and K = 5/3 (units k₁/a), so ν = (3 − 2c)/(2(6 + c)). The stiffnesses are rescaled so E stays 1. A periodic solid gives ν 0.369 for 0.37. |
 | `--yield-stress`, `--hardening` | Bond plasticity with linear strain hardening (next paragraph). Both take GPa with `--E-s`. |
 | `--out-every 0.0001` | Strain between rows of `stress_strain.txt` (default 0.001). Finer output resolves early yield and small-strain moduli. |
+| `--packing rcp` / `shell`, `--poly 0.3`, `--wall constant` | Random close packing instead of the FCC lattice (calibrated to FCC; item 12 of the validation); a random packing that follows a constant-thickness sheet wall; mixed particle sizes (lognormal, relative SD); a constant-thickness sheet wall cut from any packing. |
+| `--relax 20` | Relaxation before loading, 20 τ: damped dynamics at zero strain, the periodic box at zero stress on x, y and z. This is the spring model's geometry optimisation. FCC, `rcp` and `shell` start force-free anyway (rest lengths are the built distances); `--poly` starts with about 4 MPa of residual stress from unbonded small neighbours, which this removes. The model is athermal, so there is no NPT equilibration. |
 | `--E-s 65.75 --rho-s 6.23 --cell-size 1e-3` | Physical units: `analyze` prints E* in GPa and the rate in s⁻¹ (10⁻⁴ per τ is 325 s⁻¹ for 1 mm cells). |
 
 **Plasticity with strain hardening.** Every bonded pair has two springs in parallel:

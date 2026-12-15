@@ -72,6 +72,10 @@ Tests
     fix deform while x and y are held at zero stress (Berendsen barostat); stress = -p_zz, the
     homogenised stress of the lattice. No grips, no face effects.
   A solid run (--surface solid) with the same set-up gives the reference: E*/E_s = E / E_solid.
+  --relax T: before loading, T tau of damped dynamics at zero strain (periodic box at zero stress on all
+    three axes), so residual forces of the as-built packing fade. The spring model's geometry optimisation;
+    FCC, rcp and shell packings start force-free anyway (rest lengths = built distances), --poly does not
+    (unbonded small neighbours closer than the mean diameter). The model is athermal: no NPT equilibration.
 
     python3 meso_tpms.py build --surface gyroid --phase network --density 0.5 --cells 2 --res 20 --out g
     python3 meso_tpms.py all --densities 0.4 0.5 0.6 --cells 2 --res 20 --out meso_all [--periodic]
@@ -558,9 +562,13 @@ def physical(E_s=None, rho_s=None, cell=None):
 
 
 def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001, tension=False,
-          checkpoint=0.0, rebuild=False, friction=0.0):
+          checkpoint=0.0, rebuild=False, friction=0.0, relax=0.0):
     """Writes tpms.data, in.compress (in.resume with checkpoint) and meso.json. friction > 0: frictional
-    contacts between unbonded particles (pair granular; needs rebuild and LAMMPS with GRANULAR)."""
+    contacts between unbonded particles (pair granular; needs rebuild and LAMMPS with GRANULAR).
+    relax > 0: a relaxation stage of this length (tau) before loading: damped dynamics (fix viscous, damping
+    time relax/10) at zero strain, the periodic box held at zero stress on all three axes, so the residual
+    forces of the as-built packing fade (the spring model's geometry optimisation; it is athermal, there is
+    no temperature to equilibrate). Velocities are then zeroed and the loading starts from the relaxed box."""
     if friction < 0:
         raise ValueError("--friction must be >= 0")
     if friction > 0 and not rebuild:
@@ -699,6 +707,33 @@ variable        bonds equal c_nbt/2
     if checkpoint > 0 and not rebuild:
         raise ValueError("--checkpoint needs --rebuild (patched LAMMPS): restart files lose the BPM bond "
                          "history of runs without neighbour-list rebuilds")
+    rlx = ""
+    if relax > 0:
+        nrel = max(100, int(round(relax / dt)))
+        rcheck = ('print           "variable lx0 equal $(lx)" file relax.vars screen no\n'
+                  'print           "variable ly0 equal $(ly)" append relax.vars screen no\n'
+                  'print           "variable lz0 equal $(lz)" append relax.vars screen no\n'
+                  if checkpoint > 0 and s["periodic"] else "")
+        rbar = (f"fix             rbar all press/berendsen aniso 0.0 0.0 2.0 modulus {0.5 * s['density']**2:.4g} "
+                f"dilate all\n" if s["periodic"] else "")
+        rlx = f"""
+# ---- relaxation ({relax:g} tau): damped dynamics at zero strain{', box at zero stress (x, y, z)' if s['periodic'] else ', free'};
+#      the residual forces of the as-built packing fade before loading ----
+compute         rp all pressure NULL virial
+compute         rke all ke
+fix             rint all {integ}
+fix             rvis all viscous {s['m'] * 10 / relax:.6g}      # damping time {relax / 10:g} tau
+{rbar}{'fix             rmom all momentum 100 linear 1 1 1' + chr(10) if s['periodic'] else ''}thermo_style    custom step c_rp[1] c_rp[2] c_rp[3] c_rke lx ly lz
+thermo          {max(1, nrel // 20)}
+run             {nrel}
+{'unfix           rbar' + chr(10) if s['periodic'] else ''}{'unfix           rmom' + chr(10) if s['periodic'] else ''}unfix           rvis
+unfix           rint
+velocity        all set 0.0 0.0 0.0
+print           "relaxed: stress xx yy zz $(c_rp[1]:%.3g) $(c_rp[2]:%.3g) $(c_rp[3]:%.3g) (E_s), box $(lx:%.6g) $(ly:%.6g) $(lz:%.6g)"
+{rcheck}reset_timestep  0
+uncompute       rp
+uncompute       rke
+"""
     if s["periodic"] and tension:
         body = f"""
 # ---- infinite lattice: STRETCH z (fix deform), x and y at zero stress (Berendsen) ----
@@ -787,10 +822,10 @@ run             ${{nsteps}}
                             f"restart         {nck} restart.*      # checkpoints: continue with lmp -in in.resume\n"
                             "run             ${nsteps}\n")
     with open(os.path.join(out, "in.compress"), "w") as f:
-        f.write(head + body + tail)
+        f.write(head + rlx + body + tail)
     if checkpoint > 0:
         with open(os.path.join(out, "in.resume"), "w") as f:
-            f.write(resume_input(head + body + tail, s["cells"], tension, s["periodic"]))
+            f.write(resume_input(head + body + tail, s["cells"], tension, s["periodic"], relaxed=relax > 0))
     meta = {k: v for k, v in s.items() if k not in ("pos", "types", "bonds")}
     meta.update(n_particles=len(pos), n_bonds=sum(len(b) for b in shells), erate=erate, strain=strain,
                 steps=nsteps, quasi_static_number=erate * float(np.ptp(pos[:, 2])), units=units)
@@ -804,17 +839,20 @@ run             ${{nsteps}}
         meta["rebuild"] = True
     if friction > 0:
         meta["friction"] = friction
+    if relax > 0:
+        meta["relax"] = relax
     with open(os.path.join(out, "meso.json"), "w") as f:
         json.dump(meta, f, indent=2, default=float)
     return meta
 
 
-def resume_input(txt, cells, tension, periodic=True):
+def resume_input(txt, cells, tension, periodic=True, relaxed=False):
     """in.resume: continue a run from its newest checkpoint (restart.<step>). Bonds, their stored rest
     lengths (BPM bond history), velocities, groups and styles come from the restart file; bond coefficients
     are given again (restart files miss those of bpm/spring under bond_style hybrid); output is appended
     and checkpoints keep being written (restart line of in.compress kept).
-    Periodic: the original box is written in, and fix deform keeps the original engineering strain rate.
+    Periodic: the original box is written in (relaxed: read from relax.vars, the box after --relax), and fix
+    deform keeps the original engineering strain rate.
     Finite block: the grip gap, band and reference values come from resume.vars, written by in.compress;
     the top grip keeps moving at its original speed."""
     keep, skip = [], ("units", "dimension", "boundary", "atom_style", "special_bonds", "bond_style",
@@ -833,6 +871,10 @@ def resume_input(txt, cells, tension, periodic=True):
         if w and w[0] == "read_data":
             line = "read_restart    restart.*                              # newest checkpoint"
         elif w and w[0] in skip:
+            continue
+        elif relaxed and line.startswith("variable        lz0 equal"):
+            line = "include         relax.vars                             # box after the relaxation"
+        elif relaxed and line.startswith(("variable        lx0 equal", "variable        ly0 equal")):
             continue
         elif line.startswith("variable        lz0 equal"):
             line = f"variable        lz0 equal {cells[2]:g}                          # original box"
@@ -990,6 +1032,10 @@ def main():
             b.add_argument("--checkpoint", type=float, default=0.0,
                            help="write a restart file every this much strain (e.g. 0.01) and in.resume (needs "
                                 "--rebuild); after an interruption: meso_tpms.py resume DIR")
+            b.add_argument("--relax", type=float, default=0.0,
+                           help="relaxation stage before loading, this long in tau (e.g. 20): damped dynamics "
+                                "at zero strain, periodic box at zero stress, so the residual forces of the "
+                                "packing fade (geometry optimisation of the spring model; 0 = off)")
             b.add_argument("--rebuild", action="store_true",
                            help="rebuild neighbour lists as usual; needs LAMMPS patched with "
                                 "patches/lammps-bpm-hybrid-history.patch when the hardening overlay is on "
@@ -1125,7 +1171,8 @@ def main():
             continue
         m = write(s, out, erate, a.strain, a.dump_every, units=units, out_every=a.out_every,
                   tension=getattr(a, "tension", False), checkpoint=getattr(a, "checkpoint", 0.0),
-                  rebuild=getattr(a, "rebuild", False), friction=getattr(a, "friction", 0.0))
+                  rebuild=getattr(a, "rebuild", False), friction=getattr(a, "friction", 0.0),
+                  relax=getattr(a, "relax", 0.0))
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))

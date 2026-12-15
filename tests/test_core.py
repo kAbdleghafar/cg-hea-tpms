@@ -771,6 +771,28 @@ class TestMesoGeometry(unittest.TestCase):
         with self.assertRaises(ValueError):
             M.build("solid", "solid", 1.0, (1, 1, 1), 5, periodic=True, poly=0.3)
 
+    def test_relax_stage(self):
+        """--relax: a damped zero-strain stage before loading (periodic: box at zero stress on x, y, z), with
+        the relaxed box handed to in.resume through relax.vars; off by default (inputs unchanged)."""
+        import tempfile
+        M = self.M
+        s = M.build("solid", "solid", 1.0, (1, 1, 1), 4, periodic=True, yield_strain=0.006, hardening=0.01)
+        with tempfile.TemporaryDirectory() as d:
+            M.write(s, d, 1e-4, 0.01, checkpoint=0.005, rebuild=True)
+            plain = open(os.path.join(d, "in.compress")).read()
+            M.write(s, d, 1e-4, 0.01, checkpoint=0.005, rebuild=True, relax=20)
+            txt = open(os.path.join(d, "in.compress")).read()
+            res = open(os.path.join(d, "in.resume")).read()
+            meta = json.load(open(os.path.join(d, "meso.json")))
+        self.assertNotIn("relaxation", plain)
+        self.assertIn("fix             rbar all press/berendsen aniso 0.0 0.0 2.0", txt)
+        self.assertLess(txt.index("reset_timestep  0"), txt.index("fix             def all deform"))
+        self.assertIn('"variable lz0 equal $(lz)" append relax.vars', txt)
+        self.assertIn("include         relax.vars", res)
+        self.assertNotIn("variable        lz0 equal 1", res)
+        self.assertNotIn("rvis", res)
+        self.assertEqual(meta["relax"], 20)
+
     def test_fcc_sites_anisotropic(self):
         cube = self.M.fcc_sites(5)
         cube = cube[np.all(cube < [3, 5, 4], axis=1)]
