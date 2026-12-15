@@ -419,9 +419,25 @@ planes at this scale. `--packing rcp` places the particles in a random close pac
   P30 improves on every measure (the FCC cell lost nearly all its load at 12 %, the random cell
   keeps 87 MPa against the test's 104) and P45 peaks 7 % above the test against 14 % for FCC.
   G30 is roughly neutral: the peak is 5 % below the test and the collapse 1 % later.
-- **Mixed particle sizes** (`--poly`, lognormal diameters, packing fraction 0.646 at a relative SD
-  of 0.3) are being calibrated. A wide range of rest lengths in one bond type gave the shortest
-  bonds negative stiffness in the plastic model; patch item 7 (`volume/r0`) fixes this.
+- **Mixed particle sizes add nothing measurable** (`--poly 0.3`: lognormal diameters, relative SD
+  0.3, packing fraction 0.646). Calibrated like the equal spheres: stiffness × 1.033 and ν factor
+  0.856 give E 0.997 and ν 0.341 (FCC 0.997 / 0.340); break strain 0.110 fails the tension bar at
+  9.9 % (0.104: 8.9 %, 0.115: 10.7 %). The flow stress hardens more than FCC's (+3 % at 5 %, +6 %
+  at 8 %; not refitted). Runs start with `--relax 20` (residual stress 3.75 → 0.01 MPa).
+
+| G45, res 10 | Peak (MPa) | Below 70 % | Stress at 14.5 % |
+|---|---|---|---|
+| Equal spheres, three seeds | 428–435 | 12.7–12.9 % | 278–291 |
+| Mixed sizes, two seeds | 448 | 12.8–13.3 % | 296–300 |
+| Shell packing, equal spheres | 376–383 | 11.1–12.3 % | 245–255 |
+| Shell packing, mixed sizes | 392 | 14.1 % | 262 |
+
+  The collapse moves within the run-to-run spread (a rerun of one equal-sphere seed that differs
+  only at round-off level drops below 70 % at 14.5 % against 12.9 %), and the 3 % higher peak
+  follows the extra hardening. Mixed sizes thin the face layers of the shell packing (from about
+  560 to 400 particles per layer against 200 inside) but its peak stays 8 % below the test. Equal
+  spheres (`--packing rcp`) remain the choice. A wide range of rest lengths in one bond type gave
+  the shortest bonds negative stiffness in the plastic model; patch item 7 (`volume/r0`) fixes this.
 - Figure: `figures/checks_packing.png` (check (r) of `checks.py`).
 
 ### 5.12 What this means for predictions

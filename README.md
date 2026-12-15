@@ -861,8 +861,9 @@ with `checks.py` and `hardening_sensitivity.py`.
       wall (`--packing shell`) layers them against the faces and loses 10 % of the peak.
     - **Blind:** P30 improves on every measure (stress at 14.5 %: 87 MPa against FCC 15, test 104),
       P45 peaks at 429 MPa against FCC 457 and test 400, G30 is roughly neutral.
-    - Mixed particle sizes (`--poly`) are being calibrated. Figure: `figures/checks_packing.png`
-      (FINDINGS.md section 5.11).
+    - **Mixed particle sizes** (`--poly 0.3`, calibrated the same way, break strain 0.110) change
+      nothing beyond the run-to-run spread: G45 peak 448 MPa, 70 % drop at 12.8–13.3 %. Equal
+      spheres remain the choice. Figure: `figures/checks_packing.png` (FINDINGS.md section 5.11).
 
     ![Random packing](examples/validation/ti64_tpms/figures/checks_packing.png)
 
