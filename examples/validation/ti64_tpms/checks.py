@@ -26,6 +26,9 @@ periodic single cells keep hardening?
     SC10_G30) against the uniform block T2_G45 and the cells T1R_: checks_scatter.png.
 (q) Finite 5x5x5 G45 cubes (the 10 mm test cube) at res 10, tension only, free sides, bonded grips, uniform
     and with density scatter 0.09 (F5_, F5SC9_G45), against the periodic cell and blocks: checks_finite.png.
+(r) Random packing (meso_tpms.py --packing rcp, break strain 0.104): G45 cells with three seeds (RP_, RPS1_, RPS2_),
+    a 2x2x2 block (RP2_), constant-thickness walls cut from FCC and random packings (FW_, RPW_) and the packing
+    that follows the wall (--packing shell: SH_, SHS1_, SHS2_); blind on G30, P30, P45 (RP_): checks_packing.png.
 Stresses in MPa: every run x (bulk yield / 0.2 % yield of the solid run). Measured curves are corrected for
 the machine compliance as in compare.py. Missing runs are skipped. Writes WORKDIR/checks.png, checks.csv, and
 the corrected test curves to WORKDIR/test_corrected/A_*.csv (for examples/meso_render_ovito.py --reference).
@@ -451,6 +454,63 @@ def main():
         fig7.tight_layout(rect=(0, 0.06, 1, 1))
         fig7.savefig(os.path.join(a.workdir, "checks_finite.png"), dpi=130)
         print("wrote", os.path.join(a.workdir, "checks_finite.png"))
+    if have("RP_G45"):
+        # (r) random packing: G45 variants (left), blind on G30, P30, P45 (right)
+        print("\n(r) random packing instead of the FCC lattice (meso_tpms.py --packing rcp / shell, --wall constant)")
+        print(f"{'case':5s} {'':40s} {'peak':>6s} {'e_peak':>7s} {'90 %':>6s} {'70 %':>6s} {'bonds left':>10s}"
+              f" {'@14.5%':>7s}")
+        fig8, (ax, bx) = plt.subplots(1, 2, figsize=(13, 5.4))
+
+        def line(axx, lab, name, **kw):
+            e, s_, bf = run(lab)
+            axx.plot(100 * e, s_, **kw)
+            pk, ep, e90, e70 = drops(e, s_)
+            print(f"{lab.split('_')[-1]:5s} {name:40s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% "
+                  f"{100 * bf[-1]:9.1f}% {at(e, s_, 0.145):7.0f}")
+            rows.append(dict(check="packing", case=lab, peak=pk, e_peak=ep, e_90=e90, e_70=e70,
+                             bonds_left=bf[-1], s_145=at(e, s_, 0.145)))
+
+        def tline(axx, lab, c):
+            e, s_ = test[lab][:2]
+            axx.plot(100 * e, s_, color=c, lw=2.4, alpha=0.35, label=f"test {lab}")
+            pk, ep, e90, e70 = drops(e, s_)
+            print(f"{lab:5s} {'test':40s} {pk:6.0f} {100 * ep:6.1f}% {100 * e90:5.1f}% {100 * e70:5.1f}% {'':10s}"
+                  f" {at(e, s_, 0.145):7.0f}")
+        blue, grey, orange = "#0f4a96", "#6b6b6b", "#d9822b"
+        tline(ax, "G45", blue)
+        line(ax, "T1R_G45", "FCC lattice (current model)", color=grey, lw=1.4, ls=":", label="FCC lattice")
+        for pre, name, kw in (("FW_", "FCC, constant-thickness wall", dict(color=grey, lw=1.0, ls="--")),
+                              ("RP_", "random packing, seed 0", dict(color=blue, lw=1.5, ls="-")),
+                              ("RPS1_", "random packing, seed 1", dict(color=blue, lw=0.9, ls="-")),
+                              ("RPS2_", "random packing, seed 2", dict(color=blue, lw=0.9, ls="-")),
+                              ("RP2_", "random packing, periodic 2x2x2", dict(color=blue, lw=1.3, ls="-.")),
+                              ("RPW_", "random packing, constant-thickness wall", dict(color=blue, lw=1.0, ls="--")),
+                              ("SH_", "shell packing (follows the wall), seed 0", dict(color=orange, lw=1.4)),
+                              ("SHS1_", "shell packing, seed 1", dict(color=orange, lw=0.9)),
+                              ("SHS2_", "shell packing, seed 2", dict(color=orange, lw=0.9))):
+            if have(pre + "G45"):
+                one = pre in ("FW_", "RP_", "RP2_", "RPW_", "SH_")
+                line(ax, pre + "G45", name, label=name.split(", seed")[0] if one else None, **kw)
+        ax.set_title("(r) G45 cell, res 10: particle packing and wall shape")
+        bcol = {"G30": "#4a8fdc", "P30": "#2e8b57", "P45": "#7a3d9a"}
+        for lab, c in bcol.items():
+            if not have("RP_" + lab):
+                continue
+            tline(bx, lab, c)
+            fcc = "T1R_" + lab if have("T1R_" + lab) else "T1_" + lab
+            line(bx, fcc, "FCC lattice", color=c, lw=1.2, ls=":", label=f"{lab} FCC")
+            line(bx, "RP_" + lab, "random packing (blind)", color=c, lw=1.5, label=f"{lab} random packing")
+        bx.set_title("(r) blind: G30 (res 10), P30 and P45 (res 14)")
+        for axx, loc in ((ax, "lower left"), (bx, "upper right")):
+            style(axx)
+            axx.set_ylim(0, 620)
+            axx.legend(frameon=False, fontsize=8, loc=loc)
+        fig8.text(0.01, 0.01, f"Runs scaled to a bulk yield of {a.bulk_yield:g} MPa, bulk hardening 1 GPa, tension-only "
+                  "breaking; FCC break strain 0.125, random and shell packings 0.104 (both fail a tension bar at 9.9 %).",
+                  fontsize=8.5, color="#6b6b6b")
+        fig8.tight_layout(rect=(0, 0.04, 1, 1))
+        fig8.savefig(os.path.join(a.workdir, "checks_packing.png"), dpi=130)
+        print("wrote", os.path.join(a.workdir, "checks_packing.png"))
     if rows:
         keys = list(dict.fromkeys(k for r in rows for k in r))
         with open(os.path.join(a.workdir, "checks.csv"), "w", newline="") as fh:

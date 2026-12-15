@@ -1,6 +1,6 @@
 # Findings so far: mesoscale TPMS model and its validation
 
-Status as of 13 December 2026. This file collects the results of the mesoscale work in one place:
+Status as of 15 December 2026. This file collects the results of the mesoscale work in one place:
 the model checks, the Ti-Zr-Nb lattice results, the scaling tests, and the validation against
 compression tests of printed Ti-6Al-4V lattices. The README holds the same numbers with the
 commands that produce them; figures and data are in `examples/meso_results/` and
@@ -27,7 +27,13 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   the bond model sees the same local state where both gyroids crack. A finite 5×5×5 cube, the
   test specimen's size, collapses even earlier (below 70 % at 4.9 %): its clamped grips
   concentrate the strain in the middle layers.
-- **Five LAMMPS bugs were found and patched**, and two bond keywords added
+- **The FCC lattice itself was the main cause of the early G45 collapse.** Packing the particles
+  at random (`--packing rcp`, calibrated to the same stiffness, Poisson ratio, flow stress and
+  tension-bar failure strain as FCC) moves the G45 70 % drop from 9.8 % to 12.4–12.9 % strain
+  (test 14.0 %) and the stress at 14.5 % from 199 to 278–291 MPa (test 293), with the peak
+  unchanged. Three seeds and a 2×2×2 block agree. Blind, it also improves P30 and P45 and is neutral
+  on G30 (section 5.11).
+- **Five LAMMPS bugs were found and patched**, and three bond keywords added
   (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
 
@@ -366,7 +372,59 @@ cell-to-cell density scatter 0.09. Each run took about a day in serial.
   `figures/fracture_F5_G45_ovito.mp4` and `fracture_F5SC9_G45_ovito.mp4` (diagonal shear band
   through the middle layers on the side faces).
 
-### 5.11 What this means for predictions
+### 5.11 Random packing instead of the FCC lattice
+
+Every run so far put the particles on an FCC lattice. Its close-packed planes are flat and run
+straight through a wall, so a crack can follow a plane of bonds. Real printed metal has no such
+planes at this scale. `--packing rcp` places the particles in a random close packing instead
+(Jodrey–Tory, packing fraction 0.63) at the same number density, bonded to every neighbour within
+1.5 contact diameters (about 15 per particle) in four bond types by rest length.
+
+- **Calibrated against FCC** on periodic solids: stiffness from the affine estimate
+  μ = k Σr0² / 15V times 1.072 (non-affine softening), Poisson ratio factor 0.90, bond yield
+  strains × 1.08. Result: E 0.995 against 0.992 and ν 0.340 against 0.339; flow stress within 1–3 %
+  of FCC from 3 to 8 %. A break strain of 0.104 makes the tension bar fail at 9.9 %, as FCC does
+  at 0.125 (the random bar's tensile peak is about 20 % lower).
+- **G45 at res 10** (tension-only breaking, hardening 1 GPa):
+
+| | Peak (MPa) | At peak | Below 90 % | Below 70 % | Stress at 14.5 % | Bonds left |
+|---|---|---|---|---|---|---|
+| Test | 425 | 7.3 % | 12.4 % | 14.0 % | 293 | |
+| FCC lattice | 436 | 5.2 % | 7.4 % | 9.8 % | 199 | 90.4 % |
+| FCC, constant-thickness wall | 397 | 5.0 % | 6.9 % | 9.7 % | 201 | 91.3 % |
+| Random packing, three seeds | 428–435 | 5.0–5.4 % | 8.4–8.9 % | 12.7–12.9 % | 278–291 | 93.4–93.9 % |
+| Random packing, 2×2×2 block | 432 | 5.3 % | 8.5 % | 12.4 % | 281 | 93.6 % |
+| Random packing, constant-thickness wall | 422 | 6.0 % | 8.7 % | 12.9 % | 273 | 93.9 % |
+| Shell packing, three seeds | 376–383 | 5.0–5.5 % | 8.9–9.1 % | 11.1–12.3 % | 245–255 | 93.9–94.1 % |
+
+- **Random packing moves the collapse 3 % later**, close to the test, and keeps the
+  post-collapse stress at the test's level. Fewer bonds break (6 % against 10 %). The peak and
+  its strain do not change, so the early peak (5 % against 7.3 %) is not a packing effect.
+- **Wall shape is not the cause.** A wall of constant thickness about the midsurface
+  (`--wall constant`, 0.202 cell for G45) instead of the level-set wall (thickness 0.165–0.202
+  along the surface) changes neither collapse strain.
+- **A packing that follows the wall is worse** (`--packing shell`: particles packed inside the
+  constant-thickness wall, centres kept half a diameter inside its faces). Packing against a hard
+  wall layers the particles: 47 % sit in the two face layers, with a gap behind them. The
+  layers are loosely tied to the core, which costs 10 % of the peak and makes the collapse earlier
+  than plain random packing.
+- **Blind on the other lattices** (one seed each; G30 res 10, primitives res 14):
+
+| | Peak (MPa) | Below 70 % | Stress at 14.5 % |
+|---|---|---|---|
+| G30 test / FCC / random | 243 / 254 / 230 | 10.6 / 10.4 / 11.5 % | 161 / 121 / 131 |
+| P30 test / FCC / random | 221 / 241 / 227 | 10.5 / 11.8 / 11.1 % | 104 / 15 / 87 |
+| P45 test / FCC / random | 400 / 457 / 429 | (test ends at 6.7 %) / 11.2 / 9.5 % | – / 92 / 119 |
+
+  P30 improves on every measure (the FCC cell lost nearly all its load at 12 %, the random cell
+  keeps 87 MPa against the test's 104) and P45 peaks 7 % above the test against 14 % for FCC.
+  G30 is roughly neutral: the peak is 5 % below the test and the collapse 1 % later.
+- **Mixed particle sizes** (`--poly`, lognormal diameters, packing fraction 0.646 at a relative SD
+  of 0.3) are being calibrated. A wide range of rest lengths in one bond type gave the shortest
+  bonds negative stiffness in the plastic model; patch item 7 (`volume/r0`) fixes this.
+- Figure: `figures/checks_packing.png` (check (r) of `checks.py`).
+
+### 5.12 What this means for predictions
 
 | Quantity | Status |
 |---|---|
@@ -374,7 +432,7 @@ cell-to-cell density scatter 0.09. Each run took about a day in serial.
 | Yield | About 10–25 % conservative |
 | Plateau | Needs the real bulk hardening of the printed material |
 | Peak stress | Within about 10 % with hardening near 1 GPa and a calibrated `--break-strain` |
-| Collapse strain and mode | Indicative only: matches for G30 (tension only) and P30 cells; G45 and finite blocks (also the 5×5×5 test cube) collapse early; no break strain, friction, printed wall thickness, cell-to-cell density variation or stress-state dependent break strain fixes G45 without spoiling the other lattices |
+| Collapse strain and mode | With random packing (`--packing rcp`): within about 1.5 % strain for G45, G30 and P30 cells, and the post-collapse stress near the tests'. With the FCC lattice G45 collapsed 4 % early. Finite blocks with clamped grips (the 5×5×5 test cube, FCC) collapse early |
 | Thin LPBF walls | Need their real load-bearing thickness (`--thickness-offset`, µCT), not the weighed density |
 
 ## 6. LAMMPS bugs found and patched
@@ -392,6 +450,9 @@ All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
 5. **MPI deadlock at the first broken bond** with the `volume/factor` term (`--nu`): only the rank
    that broke the bond entered a communication every rank must join. With the fix a G45 cell on 2
    ranks matches the serial run exactly to 10 % strain.
+6. **New keyword `break/triax D REF`:** stress-state dependent break strain (section 5.9).
+7. **New keyword `volume/r0 yes`:** the volume term per unit rest length, each bond with its own r0
+   (needed by `--poly`; monodisperse runs are bit-identical).
 
 With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--checkpoint` /
 `resume` match an uninterrupted run to 0.03 %.
@@ -404,7 +465,8 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 
 ## 7. Open questions and next steps
 
-- **G45 early collapse.** Ruled out: periodic block size, break strain, friction, measured wall
+- **G45 early collapse: largely the FCC lattice.** Random packing moves the collapse to within
+  about 1.5 % of the test (section 5.11). Before that, ruled out: periodic block size, break strain, friction, measured wall
   thickness, and cell-to-cell density variation in a periodic block, which makes it worse
   (sections 5.5–5.8). The measured wall scatter (SD 0.032 mm) is below one particle spacing even
   at res 20, so `--density-scatter` models it as a smooth density field. A stress-state

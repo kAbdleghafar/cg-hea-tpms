@@ -840,13 +840,40 @@ with `checks.py` and `hardening_sensitivity.py`.
 
     ![Compression of the finite 5×5×5 G45 cube](examples/validation/ti64_tpms/figures/fracture_F5_G45_ovito.gif)
 
+12. **Random packing instead of the FCC lattice fixes most of the G45 collapse.**
+    - `--packing rcp`: particles in a random close packing at the FCC number density, bonded to
+      neighbours within 1.5 contact diameters. Calibrated on periodic solids to FCC's stiffness,
+      Poisson ratio and flow stress; break strain 0.104 fails the tension bar at 9.9 %, as FCC at
+      0.125.
+
+      | G45, res 10 | Peak (MPa) | Below 70 % | Stress at 14.5 % |
+      |---|---|---|---|
+      | Test | 425 | 14.0 % | 293 |
+      | FCC lattice | 436 | 9.8 % | 199 |
+      | Random packing, three seeds | 428–435 | 12.7–12.9 % | 278–291 |
+      | Random packing, 2×2×2 block | 432 | 12.4 % | 281 |
+      | Shell packing (follows the wall), three seeds | 376–383 | 11.1–12.3 % | 245–255 |
+
+    - **The FCC planes made the walls crack early.** With random packing the peak is unchanged,
+      the collapse comes 3 % later and the post-collapse stress matches the test.
+    - **Not the wall shape:** a constant-thickness wall (`--wall constant`) changes neither
+      packing's collapse. **Not a smoother wall surface either:** packing the particles inside the
+      wall (`--packing shell`) layers them against the faces and loses 10 % of the peak.
+    - **Blind:** P30 improves on every measure (stress at 14.5 %: 87 MPa against FCC 15, test 104),
+      P45 peaks at 429 MPa against FCC 457 and test 400, G30 is roughly neutral.
+    - Mixed particle sizes (`--poly`) are being calibrated. Figure: `figures/checks_packing.png`
+      (FINDINGS.md section 5.11).
+
+    ![Random packing](examples/validation/ti64_tpms/figures/checks_packing.png)
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
 - Plateau: needs the real bulk hardening of the printed material.
 - Peak stress: within about 10 % with the bulk hardening near 1 GPa and `--break-strain`
   calibrated to the alloy's elongation.
-- Collapse strain and mode: indicative only. A finite block shows how it fails (shear band or
+- Collapse strain and mode: with random packing (`--packing rcp`, item 12) the G45, G30 and P30
+  cells collapse within about 1.5 % strain of the tests. With the FCC lattice they are indicative only. A finite block shows how it fails (shear band or
   layer collapse) but collapses early, the 5×5×5 test cube with clamped grips at 4–5 %. The periodic cell matches the G30 and P30 collapse
   (G30 with `--break-tension-only`); the denser G45 cell still collapses early, and neither the
   break strain, friction, the printed wall thickness, cell-to-cell density variation nor a
