@@ -866,6 +866,17 @@ with `checks.py` and `hardening_sensitivity.py`.
 
     ![Random packing](examples/validation/ti64_tpms/figures/checks_packing.png)
 
+    | G45 gyroid sheet, random packing | P45 primitive sheet, random packing |
+    |---|---|
+    | ![G45 random packing](examples/validation/ti64_tpms/figures/fracture_RP_G45_ovito.gif) | ![P45 random packing](examples/validation/ti64_tpms/figures/fracture_RP_P45_ovito.gif) |
+
+    Periodic cells shown 2×2×2 (`meso_render_ovito.py --replicate 2 2 2 --cracks --vmax 0.15`),
+    rerun with frames every 0.2 % strain. The rerun follows the original run to 2 % strain and then
+    departs at round-off level once bonds break: same peaks, G45 70 % drop at 14.5 % against 12.9 %,
+    P45 identical to 9.5 %. G45 strain gathers in bands through the sheets and cracks spread slowly;
+    P45 fails in diagonal shear bands through the necks. MP4s: `fracture_RP_G45_ovito.mp4`,
+    `fracture_RP_P45_ovito.mp4`.
+
 **What this means for predictions:**
 - Elastic response: predictive for walls that are well printed.
 - Yield: about 10–25 % conservative.
