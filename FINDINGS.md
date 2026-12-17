@@ -33,7 +33,7 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   (test 14.0 %) and the stress at 14.5 % from 199 to 278–291 MPa (test 293), with the peak
   unchanged. Three seeds and a 2×2×2 block agree. Blind, it also improves P30 and P45 and is neutral
   on G30 (section 5.11).
-- **Five LAMMPS bugs were found and patched**, and three bond keywords added
+- **Six LAMMPS bugs were found and patched**, and three bond keywords added
   (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
 
@@ -469,6 +469,11 @@ All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
 6. **New keyword `break/triax D REF`:** stress-state dependent break strain (section 5.9).
 7. **New keyword `volume/r0 yes`:** the volume term per unit rest length, each bond with its own r0
    (needed by `--poly`; monodisperse runs are bit-identical; kept in restart files).
+8. **Per-bond output under `bond_style hybrid`:** `compute bond/local` extras (`b1 b2`, rest length
+   and plastic strain) came from the previous bond, because `bond_style hybrid` copied them before
+   evaluating the bond; and the plastic style looked bonds up by particle pair only, so it could read
+   the overlay bond's slot. Both fixed. Output only: the dynamics never use these values, and runs
+   are bit-identical with and without the fix. No result in this repo used the per-bond extras.
 
 With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--checkpoint` /
 `resume` match an uninterrupted run to 0.03 %.

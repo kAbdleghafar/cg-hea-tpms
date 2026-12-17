@@ -2,7 +2,8 @@ LAMMPS patch: BPM bonds under bond_style hybrid with neighbour-list rebuilds (ag
 the bugs are also in stable_22Jul2025). Apply in the LAMMPS source root with:
     patch -p1 < lammps-bpm-hybrid-history.patch
 then rebuild LAMMPS with the BPM package. Three fixes, all seen with hybrid bpm/spring/plastic + bpm/spring
-joining the same particle pairs (meso_tpms.py with --hardening), new options (4, 6, 7) and an MPI deadlock fix (5):
+joining the same particle pairs (meso_tpms.py with --hardening), new options (4, 6, 7), an MPI deadlock fix (5)
+and a per-bond output fix (8):
 
 1. History order (fix_bond_history.*, BondBPM::pre_compute). On the first bond compute the history array
    was filled with FixBondHistory::post_neighbor() while bond_style hybrid had swapped neighbor->bondlist to
@@ -62,6 +63,22 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
    monodisperse runs are bit-identical with the rebuilt binary; a polydisperse (SD 0.3) plastic solid
    that went to -2 GPa under compression now matches the elastic one (328 vs 326 MPa at 0.3 %); resuming
    it from a checkpoint reproduces the uninterrupted run (stress within 5e-5 of the maximum).
+
+8. Per-bond output under bond_style hybrid (BondHybrid::single, single() of bpm/spring and
+   bpm/spring/plastic). Only output is affected (compute bond/local); the dynamics never call
+   single() and are bit-identical with and without this item.
+   a) BondHybrid::single copied the substyle's svector before calling the substyle's single(), so
+      the extra values (compute bond/local b1 b2 ...) of every bond were those of the previous bond of
+      that substyle, and uninitialised memory for the first. Now copied after the call, as pair_style
+      hybrid does. Checked on a res 4 periodic solid with hardening: 500 of 2304 plastic and 500 of
+      2304 non-yielding bonds reported a rest length off by > 5 % (first-neighbour bonds showing
+      second-neighbour r0 and vice versa); 0 after the fix.
+   b) bpm/spring/plastic single() looked the bond up by particle pair only and took the first match,
+      so when the pair's bpm/spring overlay bond came first in the bond list it read that slot of the
+      plastic history (stale, mostly zero). It now also matches the bond type; bpm/spring single()
+      does the same (its slots all hold the true r0, so the check is only a safeguard there). Checked
+      with the overlay bonds listed first in the data file: all 2304 plastic bonds wrong without the
+      check (1639 with r0 = 0), 0 with it.
 
 --- a/src/BPM/bond_bpm.cpp
 +++ b/src/BPM/bond_bpm.cpp
@@ -314,7 +331,21 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
  }
  
  /* ---------------------------------------------------------------------- */
-@@ -564,7 +587,7 @@ double BondBPMSpring::single(int type, double rsq, int i, int j, double &fforce)
+@@ -538,9 +561,12 @@ double BondBPMSpring::single(int type, double rsq, int i, int j, double &fforce)
+   double r0 = 0.0;
+   int found = 0;
+   for (int n = 0; n < atom->num_bond[i]; n++) {
+-    if (atom->bond_atom[i][n] == atom->tag[j]) {
++    // match the bond type too: under bond_style hybrid the pair can also carry a bond of another
++    // substyle, whose slot holds no history of this style
++    if (atom->bond_atom[i][n] == atom->tag[j] && atom->bond_type[i][n] == type) {
+       r0 = fix_bond_history->get_atom_value(i, n, 0);
+       found = 1;
++      break;
+     }
+   }
+   if (!found)
+@@ -564,7 +590,7 @@ double BondBPMSpring::single(int type, double rsq, int i, int j, double &fforce)
      double *vol = atom->dvector[index_vol];
      double vol_sum = vol[i] + vol[j];
      double vol0_sum = vol0[i] + vol0[j];
@@ -323,7 +354,7 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
    }
  
    double **x = atom->x;
-@@ -579,7 +602,7 @@ double BondBPMSpring::single(int type, double rsq, int i, int j, double &fforce)
+@@ -579,7 +605,7 @@ double BondBPMSpring::single(int type, double rsq, int i, int j, double &fforce)
    fforce -= gamma[type] * dot * rinv;
    fforce *= rinv;
  
@@ -398,7 +429,17 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
  }
  
  /* ---------------------------------------------------------------------- */
-@@ -434,7 +441,7 @@ double BondBPMSpringPlastic::single(int type, double rsq, int i, int j, double &
+@@ -404,6 +411,9 @@ double BondBPMSpringPlastic::single(int type, double rsq, int i, int j, double &
+   tagint tag1, tag2;
+   double r0 = 0.0, ep = 0.0;
+   for (int n = 0; n < nbondlist; n++) {
++    // match the bond type too: under bond_style hybrid the same pair can also carry a bond of
++    // another substyle, whose slot holds no history of this style
++    if (bondlist[n][2] != type) continue;
+     tag1 = tag[bondlist[n][0]];
+     tag2 = tag[bondlist[n][1]];
+     if ((tag1 == tagi && tag2 == tagj) || (tag1 == tagj && tag2 == tagi)) {
+@@ -434,7 +444,7 @@ double BondBPMSpringPlastic::single(int type, double rsq, int i, int j, double &
    fforce -= gamma[type] * dot * rinv;
    fforce *= rinv;
  
@@ -496,6 +537,21 @@ at the first rebuild; with breaking, an error or a shattered solid at failure.
          jlist = firstneigh[i2];
          jnum = numneigh[i2];
          for (jj = 0; jj < jnum; jj++) {
+--- a/src/bond_hybrid.cpp
++++ b/src/bond_hybrid.cpp
+@@ -457,8 +457,11 @@ double BondHybrid::single(int type, double rsq, int i, int j, double &fforce)
+ {
+   if (map[type] < 0) error->one(FLERR, "Invoked bond single on bond style none");
+ 
++  // call the sub-style first: copying its svector before the call returned the previous bond's
++  // extra values (and uninitialised memory for the first call), as pair_style hybrid avoids
++  double eng = styles[map[type]]->single(type, rsq, i, j, fforce);
+   if (single_extra) copy_svector(type);
+-  return styles[map[type]]->single(type, rsq, i, j, fforce);
++  return eng;
+ }
+ 
+ /* ----------------------------------------------------------------------
 --- a/src/fix_bond_history.cpp
 +++ b/src/fix_bond_history.cpp
 @@ -455,3 +455,63 @@ void FixBondHistory::clear_cache()
