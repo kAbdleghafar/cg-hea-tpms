@@ -1,0 +1,28 @@
+#!/bin/bash
+# Calibration of fatigue/damage cm EF M to a bulk Coffin-Manson law (FINDINGS.md section 6.1), with
+# solid LPBF 316L coupons at R = -1. Needs LAMMPS patched with patches/lammps-bpm-hybrid-history.patch.
+#   LMP=/path/to/lmp bash examples/fatigue/run_calibration.sh OUTDIR        (about 5 h on 4 cores)
+#   python3 examples/fatigue/calibrate_cm.py --target 0.30 -0.5 OUTDIR/* --plot cal.png
+# Round 1 starts from M = 1.2/(-c), EF = eps_f'; rounds 2 and 3 are the (EF, M) calibrate_cm.py proposed.
+# The target 0.30 (2N)^-0.5 is illustrative, not a published LPBF 316L law: put the alloy's own values in.
+set -e
+OUT=${1:-calibration_runs}; LMP=${LMP:-lmp}; HERE=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$OUT"
+CPN="--surface solid --res 5 --erate 1e-3 --nu 0.30 --E-s 176 --rho-s 7.9 --yield-stress 0.480 \
+     --hardening 2.50 --yield-scatter 0.5 --break-strain 0.35 --break-tension-only --rebuild \
+     --packing rcp --periodic --cells 1 --fatigue --fatigue-r -1 --fatigue-dump none"   # 500 particles
+b() { n=$1; shift; python3 "$HERE/meso_tpms.py" build $CPN "$@" --out "$OUT/$n" > /dev/null; echo "$OUT/$n"; }
+{
+  b ctrl_820 --fatigue-smax 820 --fatigue-cycles 300                    # no damage: no collapse
+  for s in 680 750 820 900; do
+    b r1_$s --fatigue-smax $s --fatigue-cycles 1200 --fatigue-damage cm 0.3 2.4
+    b r2_$s --fatigue-smax $s --fatigue-cycles 1200 --fatigue-damage cm 0.26 2.45
+    b r3_$s --fatigue-smax $s --fatigue-cycles 1200 --fatigue-damage cm 0.28 2.45
+  done
+  for s in 750 820 900; do                                               # a second packing (scatter)
+    b r3s2_$s --fatigue-smax $s --fatigue-cycles 800 --fatigue-damage cm 0.28 2.45 --packing-seed 2 --seed 2
+  done
+} > "$OUT/dirs.txt"
+run() { cd "$1" && $LMP -in in.fatigue -log log.lammps -nocite > out 2>&1; }
+export -f run; export LMP
+xargs -P 4 -I{} bash -c 'run {}' < "$OUT/dirs.txt"
