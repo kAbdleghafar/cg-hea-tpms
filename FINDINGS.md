@@ -1,6 +1,6 @@
 # Findings so far: mesoscale TPMS model and its validation
 
-Status as of 15 December 2026. This file collects the results of the mesoscale work in one place:
+Status as of 17 December 2026. This file collects the results of the mesoscale work in one place:
 the model checks, the Ti-Zr-Nb lattice results, the scaling tests, and the validation against
 compression tests of printed Ti-6Al-4V lattices. The README holds the same numbers with the
 commands that produce them; figures and data are in `examples/meso_results/` and
@@ -33,7 +33,12 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   (test 14.0 %) and the stress at 14.5 % from 199 to 278–291 MPa (test 293), with the peak
   unchanged. Three seeds and a 2×2×2 block agree. Blind, it also improves P30 and P45 and is neutral
   on G30 (section 5.11).
-- **Six LAMMPS bugs were found and patched**, and three bond keywords added
+- **Fatigue module (section 6).** Stress-controlled cycling (`meso_tpms.py --fatigue`,
+  `meso_fatigue.py`) and a bond fatigue damage of Coffin-Manson form counted per slip reversal
+  (`--fatigue-damage cm EF M`). It leaves monotonic loading and the first loading undamaged, softens
+  bonds in tension only and removes fully damaged bonds with their overlay. The parameters are not
+  calibrated yet: lives are model behaviour, not predictions.
+- **Seven LAMMPS bugs were found and patched**, and four bond keywords added
   (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
 
@@ -451,7 +456,71 @@ planes at this scale. `--packing rcp` places the particles in a random close pac
 | Collapse strain and mode | With random packing (`--packing rcp`): within about 1.5 % strain for G45, G30 and P30 cells, and the post-collapse stress near the tests'. With the FCC lattice G45 collapsed 4 % early. Finite blocks with clamped grips (the 5×5×5 test cube, FCC) collapse early |
 | Thin LPBF walls | Need their real load-bearing thickness (`--thickness-offset`, µCT), not the weighed density |
 
-## 6. LAMMPS bugs found and patched
+## 6. Fatigue: cyclic loading and bond damage
+
+`meso_tpms.py build ... --periodic --fatigue --fatigue-smax S --fatigue-r R` writes `in.fatigue`:
+the cell is compressed at a constant engineering rate until the stress reaches S, released until it
+falls to R·S, and so on (`fix halt` flips the direction; x and y at zero stress). R < 0 reverses into
+tension. `meso_fatigue.py analyze` gives per cycle the peak and valley strain, ratcheting, plastic
+strain range, secant unloading modulus, dissipated work, broken bonds, largest damage and the cycle
+of collapse (strain 14 %). Without damage the plastic bonds shake down: the earlier 15-cycle study
+of 316L and AlSi10Mg lattices gave run-outs at every load below the monotonic limit, so its S-N
+curve was flat.
+
+**Bond damage (patch item 9, `--fatigue-damage`).** Each plastic bond carries a damage D. A
+damaged bond is k(1 − D) in tension and unchanged in compression (cracks close), breaks when
+stretched past ε_c(1 − D), and fails at D = 1 whatever its sign, together with the pair's
+non-yielding overlay bond. Two laws:
+
+| Law | D grows | Monotonic loading | Life exponent |
+|---|---|---|---|
+| `cm EF M` (recommended) | per reversal of the slip direction: the slip range Δ of the half cycle just closed adds (Δ/2EF)^M | undamaged | Coffin-Manson c = −1/M |
+| `pcum A B PTHR` (first proposal) | D = A·max(0, p_cum − PTHR)^B, p_cum = Σ\|slip\| | damaged once p_cum > PTHR | −1 for any B (p_cum grows linearly per cycle) |
+
+`cm` fixes the three problems found with `pcum` in the earlier runs: damage in the first loading,
+compressed bonds kept at D = 1 with zero stiffness, and a fixed life exponent.
+
+**Checks** (`examples/fatigue/`, 316L: E 176 GPa, yield 480 MPa, hardening 2.5 GPa, break strain
+0.35, RCP; damage `cm 0.3 2`, i.e. bulk-like ε′f 0.3 and c −0.5, illustrative):
+- One bond cycled at ±3 % with a 1 % yield strain gets exactly the damage the law gives at each
+  reversal and fails at the predicted one, with its overlay bond. A monotonic stretch to 20 % leaves
+  D = 0. A restart mid-cycle reproduces the uninterrupted run exactly. Runs without the keyword
+  are bit-identical to the build before it.
+- **Solid coupons, R = −1** (500 particles): the largest bond damage grows linearly with cycles and
+  the coupons collapse at cycle 117 (750 MPa, plastic strain range 2.4 %) and 248 (680 MPa, 1.6 %);
+  620 MPa (0.9 %) runs out at 300. Life scales as Δε_p^−1.7, a little flatter than the input −2:
+  the most strained bonds' slip grows less than proportionally with the coupon's range. The input
+  law itself gives 300 and 733 cycles at those ranges: the coupons fail 2.5-3 times sooner, because
+  bonds with low yield strain (±50 % scatter) and crowded random neighbourhoods slip more than the
+  average. Matching the bulk law needs EF ≈ 0.5 for ε′f = 0.3 (`meso_fatigue.py analyze` prints
+  this EF_match). Calibration recipe: set M ≈ 1.2/(−c), run two or three coupons, scale EF by
+  EF_match.
+- **Gyroid sheet 0.30, 68 MPa (0.93 × 73 MPa), R = 0.1** (1,201 particles): without damage the
+  peak strain ratchets from 4.68 % to 5.39 % in 60 cycles (the earlier study: 4.67 % → 5.32 % in 15),
+  no bond breaks. With `cm 0.3 2` the first loading is identical to the control, row for row; D grows
+  by 0.003 per cycle after shakedown (largest D 0.23 at cycle 60), with slightly more ratcheting
+  (5.42 %) and softening (E_unl 9.22 → 8.47 GPa vs 8.60). With EF 0.5 the first bond would fail near
+  cycle 900 (extrapolated from the damage rate, not simulated). With `pcum 1 1 0.0055` cycle 1 is
+  already damaged and the cell collapses at cycle 28.
+- **Accelerated damage (`cm 0.1 2`) at four loads:** collapse at cycle 9 (71 MPa) and 44 (68 MPa);
+  64 and 60 MPa run out at 80 cycles with largest D 0.68 and 0.44. Life depends on load, unlike the
+  undamaged model.
+
+**What the checks taught.**
+1. EF also sets the bond's monotonic ductility: one reversal of range 2·EF is a whole life, as in
+   Coffin-Manson at N = ½. A small EF therefore does not just speed up the test. With EF 0.1 the
+   one-cell lattice had ratcheted most bonds to 0.1-0.2 slip by collapse; at the next unloading many
+   failed at once, the cell rang, the vibration reversed the rest, and every bond failed within
+   20,000 steps. The `pcum` run pulverised the same way, because every slip of the ringing adds to
+   p_cum. EF must stay well above half the slip bonds reach at collapse, which the calibrated
+   EF ≈ 0.5 does.
+2. In a single periodic cell the collapse band is the whole cell, so the post-collapse part of a
+   damaged run means little; the cycle of collapse is what to read.
+3. Lives at 0.8-0.9 of the lattice strength are hundreds to thousands of cycles with calibrated
+   parameters, at about 10-25 s per cycle for 1,200 particles. S-N curves at lower loads need
+   cycle jumping (extrapolating D over blocks of cycles), not yet available.
+
+## 7. LAMMPS bugs found and patched
 
 All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
 `patches/lammps-bpm-hybrid-history.patch`:
@@ -474,6 +543,11 @@ All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
    evaluating the bond; and the plastic style looked bonds up by particle pair only, so it could read
    the overlay bond's slot. Both fixed. Output only: the dynamics never use these values, and runs
    are bit-identical with and without the fix. No result in this repo used the per-bond extras.
+9. **New keyword `fatigue/damage cm EF M | pcum A B PTHR`** for `bpm/spring/plastic` (section 6):
+   per-bond damage from plastic slip, tension-only softening, failure at D = 1 with the overlay
+   bond; kept in restart files.
+10. **Per-bond output after `read_restart`:** `bond_style hybrid` did not register its substyles'
+   extra values again, so `compute bond/local b1 ...` failed after any restart.
 
 With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--checkpoint` /
 `resume` match an uninterrupted run to 0.03 %.
@@ -484,7 +558,7 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
   large fracture runs are safest in serial.
 - Resuming from a checkpoint works in serial only.
 
-## 7. Open questions and next steps
+## 8. Open questions and next steps
 
 - **G45 early collapse: largely the FCC lattice.** Random packing moves the collapse to within
   about 1.5 % of the test (section 5.11). Before that, ruled out: periodic block size, break strain, friction, measured wall
@@ -509,3 +583,6 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 - **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,
   measured bulk curve) to the Ti-Zr-Nb lattices.
 - **The 4-rank segfault** in large fracture runs.
+- **Fatigue.** Calibrate `cm EF M` on solid coupons against the alloy's Coffin-Manson law (EF ≈
+  1.6 ε′f and M ≈ 1.2/(−c) for 316L with these settings), then lattice S-N data. Lower loads need
+  cycle jumping. Larger blocks are needed for a localised collapse band.

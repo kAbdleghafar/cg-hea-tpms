@@ -76,6 +76,9 @@ Tests
     three axes), so residual forces of the as-built packing fade. The spring model's geometry optimisation;
     FCC, rcp and shell packings start force-free anyway (rest lengths = built distances), --poly does not
     (unbonded small neighbours closer than the mean diameter). The model is athermal: no NPT equilibration.
+  --fatigue (with --periodic): stress-controlled cycling between --fatigue-smax and R x that (--fatigue-r,
+    --fatigue-cycles), in.fatigue instead of in.compress; --fatigue-damage cm EF M gives the plastic bonds a
+    Coffin-Manson damage counted per slip reversal (patched LAMMPS). See meso_fatigue.py.
 
     python3 meso_tpms.py build --surface gyroid --phase network --density 0.5 --cells 2 --res 20 --out g
     python3 meso_tpms.py all --densities 0.4 0.5 0.6 --cells 2 --res 20 --out meso_all [--periodic]

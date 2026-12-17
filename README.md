@@ -27,6 +27,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/polycrystal/` | Atomsk recipe for 30 nm and 40 nm BCC polycrystal templates (same grain size), with the exact grain files used |
 | `examples/remove_doubles.py` | Fast equivalent of Atomsk's `-rmd` (remove-doubles) for multi-million-atom templates (needs SciPy) |
 | `meso_tpms.py` | Mesoscale bonded-particle compression of any TPMS (all surfaces, network or sheet) at quasi-static rates; LAMMPS BPM package |
+| `meso_fatigue.py`, `examples/fatigue/` | Fatigue: stress-controlled cycling of a periodic lattice (`meso_tpms.py build --fatigue`), bond fatigue damage (`--fatigue-damage`), per-cycle analysis and S-N plot; the checks of the damage law |
 | `meso_geometry.py`, `docs/tutorial_scans_defects.md` | Mesoscale geometry from a voxel image (µCT scan) and defect generators (wall-thickness error, surface roughness, pores, stuck powder), with a tutorial |
 | `examples/meso_animate.py`, `docs/tutorial_mesoscale_animation.md` | Animation of a mesoscale run (particles coloured by local shear strain, live stress-strain curve) and a step-by-step tutorial |
 | `examples/meso_render_ovito.py` | The same animation rendered by OVITO (ray-traced spheres, ambient occlusion, OVITO's atomic strain and legend) |
@@ -36,7 +37,7 @@ all-atom specimen; size effects are those of the `L/n` cell.
 | `examples/meso_proof_hardening.sh`, `examples/meso_proof_hardening_analyze.py` | Hardening test: does yield or hardening / yield set the primitive network's collapse? |
 | [`FINDINGS.md`](FINDINGS.md) | All findings so far in one place: model checks, Ti-Zr-Nb moduli, scaling, Ti-6Al-4V validation, LAMMPS bugs, open questions |
 | `examples/validation/ti64_tpms/` | Open LPBF Ti-6Al-4V TPMS compression data (two Mendeley Data sets, CC BY 4.0) as clean CSVs, for validation |
-| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI), and the bond keywords `break/compression no` (`--break-tension-only`) and `break/triax` (`--break-triax`) |
+| `patches/lammps-bpm-hybrid-history.patch` | LAMMPS fix for BPM bond history under `bond_style hybrid` (allows `--rebuild`, `--checkpoint`, MPI), and the bond keywords `break/compression no` (`--break-tension-only`), `break/triax` (`--break-triax`), `volume/r0` (`--poly`) and `fatigue/damage` (`--fatigue-damage`) |
 | `examples/meso_summary.py`, `examples/meso_results/` | Summary of a mesoscale campaign (E*/E_s, Gibson–Ashby, figure) and the Ti-Zr-Nb results with the MD comparison |
 | `tests/test_core.py` | Unit tests plus FCC/BCC LAMMPS integration tests |
 | `docs/` | Screenshots and an example stress-strain plot |
@@ -904,6 +905,7 @@ with `checks.py` and `hardening_sensitivity.py`.
 | `--out-every 0.0001` | Strain between rows of `stress_strain.txt` (default 0.001). Finer output resolves early yield and small-strain moduli. |
 | `--packing rcp` / `shell`, `--poly 0.3`, `--wall constant` | Random close packing instead of the FCC lattice (calibrated to FCC; item 12 of the validation); a random packing that follows a constant-thickness sheet wall; mixed particle sizes (lognormal, relative SD); a constant-thickness sheet wall cut from any packing. |
 | `--relax 20` | Relaxation before loading, 20 τ: damped dynamics at zero strain, the periodic box at zero stress on x, y and z. This is the spring model's geometry optimisation. FCC, `rcp` and `shell` start force-free anyway (rest lengths are the built distances); `--poly` starts with about 4 MPa of residual stress from unbonded small neighbours, which this removes. The model is athermal, so there is no NPT equilibration. |
+| `--fatigue --fatigue-smax 68 --fatigue-r 0.1 --fatigue-cycles 60`, `--fatigue-damage cm 0.5 2` | Stress-controlled cycling instead of monotonic loading (next section). |
 | `--E-s 65.75 --rho-s 6.23 --cell-size 1e-3` | Physical units: `analyze` prints E* in GPa and the rate in s⁻¹ (10⁻⁴ per τ is 325 s⁻¹ for 1 mm cells). |
 
 **Plasticity with strain hardening.** Every bonded pair has two springs in parallel:
@@ -1019,6 +1021,60 @@ LAMMPS:
   spheres that can spin (`atom_style bpm/sphere`, `fix nve/sphere`), with the same mass. Bonded
   pairs are unaffected, so the curve is identical until bonds break. Build LAMMPS with the
   GRANULAR package too (`cmake -D PKG_BPM=on -D PKG_GRANULAR=on`).
+
+### Fatigue: cyclic loading and bond damage (`meso_fatigue.py`)
+
+```bash
+# 316L gyroid sheet, periodic cell, cycled between 68 and 6.8 MPa (R = 0.1), 60 cycles
+python3 meso_tpms.py build --surface gyroid --phase sheet --density 0.30 --packing rcp --periodic \
+    --cells 1 --res 10 --nu 0.30 --E-s 176 --rho-s 7.9 --yield-stress 0.480 --hardening 2.50 \
+    --break-strain 0.35 --break-tension-only --rebuild --erate 3e-4 \
+    --fatigue --fatigue-smax 68 --fatigue-r 0.1 --fatigue-cycles 60 --fatigue-damage cm 0.5 2 --out runs/F68
+lmp -in runs/F68/in.fatigue                       # LAMMPS with patches/lammps-bpm-hybrid-history.patch
+python3 meso_fatigue.py analyze runs/F68 --csv cycles.csv [--plot sn.png]
+```
+
+The cell is compressed at a constant engineering rate until the stress reaches `--fatigue-smax`
+(MPa with `--E-s`), released until it falls to R times that, and so on; x and y stay at zero
+stress. R < 0 reverses into tension (R = −1 for fully reversed coupons). The run stops after
+`--fatigue-cycles` or when the strain reaches `--fatigue-max-strain` (0.14). Outputs:
+`stress_strain.txt` (with a cycle column, and the largest and summed damage), `cycles.txt` (one
+line per peak and valley) and `tpms.dump` (one frame per peak; `--fatigue-dump continuous|none`).
+`analyze` prints per cycle the peak and valley strain, ratcheting, plastic strain range, secant
+unloading modulus, dissipated work, broken bonds, largest damage and the cycle of collapse.
+
+Without damage the plastic bonds shake down, and every load below the monotonic limit runs out.
+`--fatigue-damage` gives each plastic bond a damage D (LAMMPS bond keyword `fatigue/damage`, patch
+item 9). A damaged bond is softer in tension only, k(1 − D), breaks when stretched past ε_c(1 − D),
+and fails at D = 1 together with its overlay bond.
+
+| Law | How D grows | Notes |
+|---|---|---|
+| `cm EF M` (recommended) | At each reversal of a bond's slip direction, the slip range Δ of the half cycle just closed adds (Δ/2EF)^M | Coffin-Manson per bond, Δ/2 = EF(2N_f)^(−1/M). Monotonic loading and the first loading of a test are undamaged. EF also sets the bond's monotonic ductility (a range of 2EF is a whole life), so a small EF is not a mere speed-up |
+| `pcum A B PTHR` | D = A·max(0, p_cum − PTHR)^B, p_cum = Σ\|slip\| | The first proposal, kept for comparison: it damages the first loading, its life exponent is −1 whatever B is, and ringing at collapse adds to p_cum |
+
+Calibration: fully reversed solid coupons (`--surface solid --fatigue-r -1`) at two or three
+amplitudes against the alloy's Coffin-Manson law (ε′f, c). `analyze` prints the input law's life at
+each coupon's plastic strain range and EF_match, the EF that would give it. For 316L with the
+settings above, EF ≈ 1.6 ε′f and M ≈ 1.2/(−c).
+
+![Fatigue checks](examples/fatigue/fatigue_checks.png)
+
+Checks (FINDINGS section 6; `examples/fatigue/run_fatigue_checks.sh` reruns them, about 6 h on
+4 cores). Parameters are illustrative (`cm 0.3 2`: ε′f 0.3, c −0.5, not calibrated):
+- **(a) Solid coupons, R = −1:** collapse at cycle 117 (750 MPa, Δε_p 2.4 %) and 248 (680 MPa,
+  1.6 %); 620 MPa runs out at 300. Life ∝ Δε_p^−1.7 for M = 2, 2.5-3 times shorter than the input
+  law: EF_match ≈ 0.5.
+- **(b) Gyroid sheet, 68 MPa (0.93 × the 73 MPa strength), R = 0.1:** with `cm` the first loading
+  equals the undamaged run row for row and damage then grows by 0.003 per cycle (largest D 0.23
+  at cycle 60, no bond broken yet). `pcum` damages cycle 1 and collapses at cycle 28.
+- **(c) Accelerated `cm 0.1 2`:** collapse at cycle 9 (71 MPa) and 44 (68 MPa); 64 and 60 MPa
+  run out at 80 cycles. Life depends on load. With EF 0.1 the bonds are brittle: the one-cell model
+  loses every bond once the collapse starts.
+
+Costs: 10-25 s per cycle for a 1,200-particle cell on one core. With calibrated EF, lives at
+0.8-0.9 of the strength are hundreds to thousands of cycles; lower loads need cycle jumping, which
+is not implemented.
 
 ## What FCC vs BCC changes
 

@@ -157,7 +157,7 @@ def read_cycles(d):
         row = dict(cycle=c, eps_max=eps_p, sigma_peak=sig_p * sc, bonds_peak=float(p[6]),
                    collapsed=bool(eps_p >= emax or sig_p < 0.999 * smax))
         if len(p) > 7:
-            row["D_max"] = float(p[7])
+            row["D_max"] = float(p[7]) if float(p[7]) > -1e19 else np.nan      # -1e20: no bonds left
         if c in va:
             v = va[c]
             step_v, eps_v, sig_v = int(v[2]), float(v[3]), float(v[4])
@@ -188,7 +188,7 @@ def summary(d):
     fat = meta.get("fatigue", {})
     gpa = fat.get("E_s_GPa") or (meta.get("units") or {}).get("E_s_GPa")
     sc = 1000.0 * gpa if gpa else 1.0
-    return dict(run=os.path.basename(os.path.normpath(d)), smax=fat.get("smax", np.nan) * sc,
+    out = dict(run=os.path.basename(os.path.normpath(d)), smax=fat.get("smax", np.nan) * sc,
                 R=fat.get("r"), damage=" ".join(str(v) for v in (fat.get("damage") or [])) or "none",
                 cycles_run=len(rows), N_f=nf, eps_max_first=rows[0]["eps_max"] if rows else np.nan,
                 eps_max_last=rows[-1]["eps_max"] if rows else np.nan,
@@ -196,6 +196,19 @@ def summary(d):
                 E_unl_last=next((r["E_unl"] for r in reversed(rows) if "E_unl" in r), np.nan),
                 broken_bonds=rows[-1]["broken_bonds"] if rows else 0,
                 D_max=rows[-1].get("D_max", np.nan) if rows else np.nan, units="MPa" if gpa else "E_s")
+    # Coffin-Manson check (cm damage): the life the input law gives at the run's mid-life plastic strain
+    # range, N_CM = (deps_p / (2 EF))^(-M) / 2, and the EF that would make the run last N_CM cycles
+    # (N_f scales as EF^M at a fixed range): EF_match = EF (N_CM / N_f)^(1/M). Meaningful for a
+    # homogeneous coupon at R = -1, whose range is the bonds' slip range.
+    dmg = fat.get("damage") or []
+    dp = [r["deps_p"] for r in rows if "deps_p" in r and not r["collapsed"]]
+    out["deps_p_mid"] = float(np.median(dp[len(dp) // 4: max(len(dp) // 4 + 1, 3 * len(dp) // 4)])) if dp else np.nan
+    if dmg and dmg[0] == "cm" and out["deps_p_mid"] > 0:
+        ef, m = float(dmg[1]), float(dmg[2])
+        out["N_CM"] = 0.5 * (out["deps_p_mid"] / (2 * ef)) ** (-m)
+        if nf:
+            out["EF_match"] = ef * (out["N_CM"] / nf) ** (1 / m)
+    return out
 
 
 def analyze(dirs, csv_path=None, plot=None):
@@ -218,6 +231,13 @@ def analyze(dirs, csv_path=None, plot=None):
                   f"{r.get('W', np.nan):9.3g} "
                   f"{r['broken_bonds']:7.0f} {r.get('D_max', np.nan):6.3f}")
             allrows.append(dict(run=s["run"], **r))
+    cmr = [s for s in sums if "N_CM" in s]
+    if cmr:
+        print(f"\nCoffin-Manson check (cm damage; mid-life plastic strain range deps_p):")
+        print(f"  {'run':>16} {'deps_p%':>8} {'N_f':>6} {'N_CM':>9} {'EF_match':>9}")
+        for s in cmr:
+            print(f"  {s['run']:>16} {100 * s['deps_p_mid']:8.3f} {str(s['N_f'] or '>' + str(s['cycles_run'])):>6} "
+                  f"{s['N_CM']:9.4g} {s.get('EF_match', np.nan):9.4g}")
     if csv_path and allrows:
         keys = list(dict.fromkeys(k for r in allrows for k in r))
         with open(csv_path, "w", newline="") as f:
