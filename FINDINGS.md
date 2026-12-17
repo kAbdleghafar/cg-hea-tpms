@@ -39,7 +39,9 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   bonds in tension only and removes fully damaged bonds with their overlay. Calibrated on solid
   coupons (section 6.1): with M = 1.21/(−c) and EF = 0.93 ε′f the coupons follow the bulk
   Coffin-Manson law to within ±10 % in life. The target law used is illustrative (ε′f 0.30,
-  c −0.5); published LPBF 316L values have not been put in yet.
+  c −0.5); published LPBF 316L values have not been put in yet. In the gyroid sheet lattice (0.30)
+  this law gives a simulated life of 438 cycles at 71 MPa (0.97 of the strength; the control without
+  damage settles and runs out at 700) and a runout at 1,200 cycles with 22 broken bonds at 70 MPa.
 - **Seven LAMMPS bugs were found and patched**, and four bond keywords added
   (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
@@ -518,8 +520,8 @@ compressed bonds kept at D = 1 with zero stiffness, and a fixed life exponent.
    EF (0.28 for ε′f 0.3) does.
 2. In a single periodic cell the collapse band is the whole cell, so the post-collapse part of a
    damaged run means little; the cycle of collapse is what to read.
-3. Lives at 0.8-0.9 of the lattice strength are hundreds to thousands of cycles with calibrated
-   parameters, at about 10-25 s per cycle for 1,200 particles. S-N curves at lower loads need
+3. Lives at 0.95-0.97 of the lattice strength are hundreds to over a thousand cycles with calibrated
+   parameters (section 6.1), at about 20-25 s per cycle for 1,200 particles. S-N curves at lower loads need
    cycle jumping (extrapolating D over blocks of cycles), not yet available.
 
 ### 6.1 Calibration of `cm EF M` to a Coffin-Manson law
@@ -534,8 +536,8 @@ Target: ε′f 0.30, c −0.5. This is an illustrative wrought-like law, not a p
 the published values (for example Pelegatti et al. 2023, doi 10.1111/ffe.13992) could not be
 retrieved here. Coupons: solid LPBF 316L, 500 particles, R = −1, 680-900 MPa amplitude
 (Δε_p 1.4-5.7 %). The 820 MPa control without damage ran 300 cycles with no broken bond, so every
-collapse below is damage. `examples/fatigue/run_calibration.sh` reruns all of it (about 5 h on 4
-cores).
+collapse below is damage. `examples/fatigue/run_calibration.sh` reruns all of it (about 8 h on 4
+cores; `LONG=1` adds the 1,200-cycle lattice runs, about 7 h more).
 
 | Round | Bond law | Coupon law (fit of collapsed runs) | Life / target life |
 |---|---|---|---|
@@ -565,18 +567,53 @@ lattices of the same alloy and settings.
 | 71 MPa | none | 0.77 | 0.0022 / cycle | 8.58 % | 7.41 → 5.76 |
 | 72 MPa | cycle 64 (77 without damage) | 0.27 | — | — | — |
 
-- **No bond broke in 400 cycles at any load.** At 68-71 MPa damage only softens the cell. Its
-  growth rate rises slowly with D, which puts the first bond failures near cycle 500 (71 MPa),
-  800 (70 MPa) and 1,000 (68 MPa). These are extrapolations, not simulated.
+- **No bond broke in 400 cycles at any load.** At 68-71 MPa damage only softens the cell over
+  that span. The long runs below follow 71 and 70 MPa to failure or 1,200 cycles.
 - **Damage against no damage at 71 MPa, cycle 150:** peak strain 8.31 % vs 8.19 %, E_unl 6.10 vs
   6.29 GPa. The control stops ratcheting (8.19 % at cycle 150, +0.03 % over the last 50 cycles). The
   damaged cell keeps going (+0.12 % per 100 cycles by cycle 400).
 - **72 MPa (0.98 of the strength) is ratcheting collapse, not fatigue.** The undamaged cell also
   collapses, at cycle 77; damage brings it forward to 64.
-- With the illustrative 316L law the one-cell lattice therefore has a low-cycle life of order
-  10³ cycles at 0.93-0.97 of its strength. Its S-N curve is steep because the slip per cycle falls
-  quickly with load (plastic strain range 0.29 % at 68 MPa, 0.65 % at 71 MPa). Lives at lower loads
-  need cycle jumping.
+
+**Long runs to a simulated life** (same cell and law, 1,200-cycle cap; no-damage controls on the
+same packing; `examples/fatigue/plot_long_runs.py`, data in `long_runs.csv`):
+
+| Run | Result | First bonds broke | Bonds broken | Peak strain at end | E_unl, cycle 1 → end (GPa) |
+|---|---|---|---|---|---|
+| 71 MPa, damage | **collapse, cycle 438** | cycle 404 | 4 | 14 % | 7.41 → 5.75 (cycle 403) |
+| 71 MPa, no damage | runout, 700 cycles | — | 0 | 8.23 % | 7.44 → 6.27 |
+| 70 MPa, damage | runout, 1,200 cycles | cycle 639 | 22 | 10.20 % | 8.09 → 5.13 |
+| 71 MPa, damage, packing 2 | collapse, cycle 154 | cycle 147 | 2 | 14 % | — |
+| 71 MPa, no damage, packing 2 | collapse, cycle 167 | cycle 152 | 2 | 14 % | — |
+
+![Long runs](examples/fatigue/long_runs.png)
+
+- **The 71 MPa life of 438 cycles is fatigue.** Without damage the same cell shakes down: peak
+  strain 8.224 % at cycle 438 and 8.227 % at 700, E_unl constant at 6.27 GPa from cycle 400. With
+  damage it ratchets slowly (0.003 % per cycle by cycle 400), and its E_unl is 8 % lower (5.75 GPa)
+  just before the first failure.
+- **The first bonds fail by overload, not at D = 1.** At cycle 404 two bonds broke while the
+  largest D was 0.78; D_sum fell by 0.53 in a cycle that otherwise adds about 0.04, so they had
+  D ≈ 0.3 each. Load shed from damaged,
+  softened neighbours took them past the 0.35 break strain. The extrapolation from the damage rate
+  to D = 1 (cycle ≈ 500) was therefore about 100 cycles late.
+- **71 MPa runs away after the first failure; 70 MPa arrests.** At 71 MPa the peak strain jumped
+  0.7 % in one cycle, then rose 0.1-0.3 % per cycle (faster each cycle) to collapse 34 cycles later
+  with only two more breaks. At 70 MPa each of 11 pairs of breaks (cycles 639-1,199) added a step
+  that settled again (1.2 % after the first, 0.3 % or less after the others); the cell carries 22 broken bonds at 10.2 % peak strain and
+  E_unl 5.13 GPa (−37 %), still stable at 1,200 cycles.
+- **Packing 2 at 71 MPa fails by ratcheting.** The control without damage also collapses (cycle
+  167); damage brings it forward 13 cycles, with D_max only 0.35. At 0.97 of the strength the
+  packing decides between a shakedown (packing 1) and ratcheting collapse (packing 2), so lattice
+  lives at these loads need several packings.
+- **The lattice life is much shorter than the bulk law at the cell's strain.** At its mid-life
+  plastic strain range (0.60 %) the bulk law gives 33,000 cycles at 71 MPa; the cell lasts 438,
+  75 times shorter. With c = −0.5 that is a local strain range about 9 times the cell average in the
+  ligaments that fail.
+- With the illustrative 316L law the one-cell lattice therefore has a life of a few hundred cycles
+  at 0.97 of its strength and more than 1,200 at 0.96. The S-N curve is steep because the slip per
+  cycle falls quickly with load (plastic strain range 0.29 % at 68 MPa, 0.65 % at 71 MPa). Lives at
+  lower loads need cycle jumping.
 
 ## 7. LAMMPS bugs found and patched
 
@@ -642,5 +679,6 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
   measured bulk curve) to the Ti-Zr-Nb lattices.
 - **The 4-rank segfault** in large fracture runs.
 - **Fatigue.** Put a published LPBF 316L (or Ti-6Al-4V) Coffin-Manson law into the calibration of
-  section 6.1 (M = 1.21/(−c), EF = 0.93 ε′f as the start), then lattice S-N data. Lower loads need
-  cycle jumping. Larger blocks are needed for a localised collapse band.
+  section 6.1 (M = 1.21/(−c), EF = 0.93 ε′f as the start), then lattice S-N data over several
+  packings (at 0.97 of the strength one packing shakes down and another ratchets to collapse).
+  Lower loads need cycle jumping. Larger blocks are needed for a localised collapse band.

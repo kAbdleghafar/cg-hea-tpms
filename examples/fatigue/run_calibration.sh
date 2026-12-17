@@ -3,6 +3,9 @@
 # solid LPBF 316L coupons at R = -1. Needs LAMMPS patched with patches/lammps-bpm-hybrid-history.patch.
 #   LMP=/path/to/lmp bash examples/fatigue/run_calibration.sh OUTDIR        (about 8 h on 4 cores)
 #   python3 examples/fatigue/calibrate_cm.py --target 0.30 -0.5 OUTDIR/* --plot cal.png
+# LONG=1 adds the 1,200-cycle lattice runs and their no-damage controls (about 7 h more), then
+#   python3 examples/fatigue/plot_long_runs.py --png long.png a:L71=OUTDIR/L71 a:CL71=OUTDIR/CL71 \
+#       a:L70=OUTDIR/L70 b:L71s2=OUTDIR/L71s2 b:C71s2=OUTDIR/C71s2
 # Round 1 starts from M = 1.2/(-c), EF = eps_f'; rounds 2 and 3 are the (EF, M) calibrate_cm.py proposed.
 # The target 0.30 (2N)^-0.5 is illustrative, not a published LPBF 316L law: put the alloy's own values in.
 set -e
@@ -26,6 +29,13 @@ b() { n=$1; shift; python3 "$HERE/meso_tpms.py" build $CPN "$@" --out "$OUT/$n" 
   LAT="--surface gyroid --phase sheet --density 0.300 --res 10 --erate 3e-4 --fatigue-r 0.1 --fatigue-dump peak"
   for s in 68 70 71 72; do b K$s $LAT --fatigue-smax $s --fatigue-cycles 400 --fatigue-damage cm 0.28 2.45; done
   for s in 71 72; do b C$s $LAT --fatigue-smax $s --fatigue-cycles 150; done
+  if [ "${LONG:-0}" = 1 ]; then                    # long runs to a simulated life (about 7 h more)
+    b L71 $LAT --fatigue-smax 71 --fatigue-cycles 1200 --fatigue-damage cm 0.28 2.45
+    b L70 $LAT --fatigue-smax 70 --fatigue-cycles 1200 --fatigue-damage cm 0.28 2.45
+    b CL71 $LAT --fatigue-smax 71 --fatigue-cycles 700
+    b L71s2 $LAT --fatigue-smax 71 --fatigue-cycles 1200 --fatigue-damage cm 0.28 2.45 --packing-seed 2 --seed 2
+    b C71s2 $LAT --fatigue-smax 71 --fatigue-cycles 300 --packing-seed 2 --seed 2
+  fi
 } > "$OUT/dirs.txt"
 run() { cd "$1" && $LMP -in in.fatigue -log log.lammps -nocite > out 2>&1; }
 export -f run; export LMP
