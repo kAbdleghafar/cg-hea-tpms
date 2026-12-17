@@ -94,46 +94,86 @@ def main():
 
 
 def plot(path, groups, fits, ef_t, c_t):
+    """(a) strain-life of the first and last (EF, M) group against the target; (b) every run's life over
+    the target life at its plastic strain range, by group (runouts as lower bounds)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
     C = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]      # categorical slots, fixed order
     INK, GRID, MUTED = "#333333", "#e3e3e3", "#8a8a8a"
-    fig, ax = plt.subplots(figsize=(5.6, 4.0))
-    n2 = np.logspace(1.5, 3.8, 50)
-    ax.plot(n2, 100 * ef_t * n2 ** c_t, color=INK, lw=1.4, ls="--", label=f"target  {ef_t:g} (2N)$^{{{c_t:g}}}$")
-    for k, ((ef, m), g) in enumerate(groups.items()):
-        col = C[k % len(C)]
+    fmt = FuncFormatter(lambda v, _: f"{v:g}")
+
+    def style(ax, title, xl, yl):
+        ax.set_title(title, fontsize=9.5, loc="left", color=INK)
+        ax.set_xlabel(xl, fontsize=8.5, color=INK)
+        ax.set_ylabel(yl, fontsize=8.5, color=INK)
+        ax.tick_params(labelsize=8, colors=INK, which="both")
+        ax.grid(color=GRID, lw=0.6, which="both")
+        ax.set_axisbelow(True)
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(False)
+
+    keys = list(groups)
+    col = {k: C[n % len(C)] for n, k in enumerate(keys)}
+    fig, ax = plt.subplots(1, 2, figsize=(10.5, 4.0))
+    # (a) strain-life, first and last group
+    n2 = np.logspace(1.7, 3.6, 50)
+    ax[0].plot(n2, 100 * ef_t * n2 ** c_t, color=INK, lw=1.4, ls="--",
+               label=f"target  {ef_t:g} (2N)$^{{{c_t:g}}}$")
+    for k in dict.fromkeys([keys[0], keys[-1]]):
+        g, (ef, m) = groups[k], k
         done = [r for r in g if r["N_f"]]
         run = [r for r in g if not r["N_f"]]
-        ax.plot([2 * r["N_f"] for r in done], [50 * r["deps_p"] for r in done], "o", ms=7, color=col,
-                mec="white", mew=1.5, label=f"cm {ef:g} {m:g}")
-        if run:
-            ax.plot([2 * r["cycles_run"] for r in run], [50 * r["deps_p"] for r in run], ">", ms=7,
-                    color=col, mec="white", mew=1.5)
-        if (ef, m) in fits:                                  # fit over the range of its lives
-            a, c = fits[(ef, m)]
+        lab = f"cm {ef:g} {m:g}"
+        if k in fits:
+            a, c = fits[k]
+            lab += f":  {a:.3g} (2N)$^{{{c:.3g}}}$"
             x = np.logspace(np.log10(min(2 * r["N_f"] for r in done) / 1.3),
                             np.log10(max(2 * r["N_f"] for r in done) * 1.3), 20)
-            ax.plot(x, 100 * a * x ** c, color=col, lw=1.2, alpha=0.7)
-    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
-    ax.set_xscale("log")
-    ax.set_yscale("log")
-    ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
-    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.yaxis.set_minor_formatter(NullFormatter())
-    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.set_xlabel("reversals to collapse, 2N$_f$", fontsize=9, color=INK)
-    ax.set_ylabel("plastic strain amplitude, Δε$_p$/2 (%)", fontsize=9, color=INK)
-    ax.set_title("Solid 316L coupons, R = −1: coupon law vs target", fontsize=9.5, loc="left", color=INK)
-    ax.tick_params(labelsize=8, colors=INK, which="both")
-    ax.grid(color=GRID, lw=0.6, which="both")
-    ax.set_axisbelow(True)
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
-    ax.legend(fontsize=7.5, frameon=False, loc="upper right")
-    ax.text(0.01, 0.01, "▶ runout (no collapse); lines: least-squares fit of each group", transform=ax.transAxes,
-            fontsize=7, color=MUTED)
+            ax[0].plot(x, 100 * a * x ** c, color=col[k], lw=1.2, alpha=0.7)
+        ax[0].plot([2 * r["N_f"] for r in done], [50 * r["deps_p"] for r in done], "o", ms=7, color=col[k],
+                   mec="white", mew=1.5, label=lab)
+        if run:
+            ax[0].plot([2 * r["cycles_run"] for r in run], [50 * r["deps_p"] for r in run], ">", ms=7,
+                       color=col[k], mec="white", mew=1.5)
+    ax[0].set_xscale("log")
+    ax[0].set_yscale("log")
+    ax[0].yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+    ax[0].yaxis.set_minor_formatter(NullFormatter())
+    ax[0].yaxis.set_major_formatter(fmt)
+    ax[0].xaxis.set_major_formatter(fmt)
+    style(ax[0], "(a) Strain-life: first guess and calibrated", "reversals to collapse, 2N$_f$",
+          "plastic strain amplitude, Δε$_p$/2 (%)")
+    ax[0].legend(fontsize=7.5, frameon=False, loc="upper right")
+    ax[0].text(0.01, 0.01, "▶ runout (no collapse)", transform=ax[0].transAxes, fontsize=7, color=MUTED)
+    # (b) life / target life, every group
+    ax[1].axhspan(0.9, 1.1, color=GRID, lw=0)
+    ax[1].axhline(1.0, color=INK, lw=1.2, ls="--")
+    for n, k in enumerate(keys):
+        g = groups[k]
+        dx = 1 + 0.025 * (n - (len(keys) - 1) / 2)                        # side by side at one range
+        done = [r for r in g if r["N_f"]]
+        run = [r for r in g if not r["N_f"]]
+        ax[1].plot([100 * r["deps_p"] * dx for r in done], [r["N_f"] / r["N_target"] for r in done], "o",
+                   ms=7, color=col[k], mec="white", mew=1.5, label=f"cm {k[0]:g} {k[1]:g}")
+        if run:
+            ax[1].plot([100 * r["deps_p"] * dx for r in run], [r["cycles_run"] / r["N_target"] for r in run],
+                       "^", ms=7, color=col[k], mec="white", mew=1.5)
+    ax[1].set_xscale("log")
+    ax[1].set_yscale("log")
+    ax[1].set_ylim(0.3, 1.6)
+    ax[1].yaxis.set_major_locator(LogLocator(subs=(0.3, 0.5, 0.7, 1.0, 1.5)))
+    ax[1].yaxis.set_minor_formatter(NullFormatter())
+    ax[1].yaxis.set_major_formatter(fmt)
+    ax[1].xaxis.set_major_locator(LogLocator(subs=(1, 2, 3, 5)))
+    ax[1].xaxis.set_minor_formatter(NullFormatter())
+    ax[1].xaxis.set_major_formatter(fmt)
+    style(ax[1], "(b) Life over target life, each run", "plastic strain range, Δε$_p$ (%)",
+          "N$_f$ / N$_{target}$")
+    ax[1].legend(fontsize=7.5, frameon=False, loc="lower right", ncol=2)
+    ax[1].text(0.01, 0.97, "band: ±10 %;  ▲ runout (lower bound)", transform=ax[1].transAxes, fontsize=7,
+               color=MUTED, va="top")
     fig.tight_layout()
     fig.savefig(path, dpi=200)
     print(f"\nwrote {path}")

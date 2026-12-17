@@ -199,7 +199,8 @@ def summary(d):
     # Coffin-Manson check (cm damage): the life the input law gives at the run's mid-life plastic strain
     # range, N_CM = (deps_p / (2 EF))^(-M) / 2, and the EF that would make the run last N_CM cycles
     # (N_f scales as EF^M at a fixed range): EF_match = EF (N_CM / N_f)^(1/M). Meaningful for a
-    # homogeneous coupon at R = -1, whose range is the bonds' slip range.
+    # homogeneous coupon at R = -1, whose range is the bonds' slip range. It corrects EF at the input M
+    # only; examples/fatigue/calibrate_cm.py fits the coupons' life exponent too and corrects both.
     dmg = fat.get("damage") or []
     dp = [r["deps_p"] for r in rows if "deps_p" in r and not r["collapsed"]]
     out["deps_p_mid"] = float(np.median(dp[len(dp) // 4: max(len(dp) // 4 + 1, 3 * len(dp) // 4)])) if dp else np.nan

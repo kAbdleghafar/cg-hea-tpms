@@ -36,8 +36,10 @@ commands that produce them; figures and data are in `examples/meso_results/` and
 - **Fatigue module (section 6).** Stress-controlled cycling (`meso_tpms.py --fatigue`,
   `meso_fatigue.py`) and a bond fatigue damage of Coffin-Manson form counted per slip reversal
   (`--fatigue-damage cm EF M`). It leaves monotonic loading and the first loading undamaged, softens
-  bonds in tension only and removes fully damaged bonds with their overlay. The parameters are not
-  calibrated yet: lives are model behaviour, not predictions.
+  bonds in tension only and removes fully damaged bonds with their overlay. Calibrated on solid
+  coupons (section 6.1): with M = 1.21/(−c) and EF = 0.93 ε′f the coupons follow the bulk
+  Coffin-Manson law to within ±10 % in life. The target law used is illustrative (ε′f 0.30,
+  c −0.5); published LPBF 316L values have not been put in yet.
 - **Seven LAMMPS bugs were found and patched**, and four bond keywords added
   (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
@@ -492,9 +494,9 @@ compressed bonds kept at D = 1 with zero stiffness, and a fixed life exponent.
   the most strained bonds' slip grows less than proportionally with the coupon's range. The input
   law itself gives 300 and 733 cycles at those ranges: the coupons fail 2.5-3 times sooner, because
   bonds with low yield strain (±50 % scatter) and crowded random neighbourhoods slip more than the
-  average. Matching the bulk law needs EF ≈ 0.5 for ε′f = 0.3 (`meso_fatigue.py analyze` prints
-  this EF_match). Calibration recipe: set M ≈ 1.2/(−c), run two or three coupons, scale EF by
-  EF_match.
+  average. Section 6.1 calibrates EF and M together; matching EF alone at the input M (the
+  EF_match column of `meso_fatigue.py analyze`, ≈ 0.5 here) does not give the bulk law, since the
+  slope is wrong too.
 - **Gyroid sheet 0.30, 68 MPa (0.93 × 73 MPa), R = 0.1** (1,201 particles): without damage the
   peak strain ratchets from 4.68 % to 5.39 % in 60 cycles (the earlier study: 4.67 % → 5.32 % in 15),
   no bond breaks. With `cm 0.3 2` the first loading is identical to the control, row for row; D grows
@@ -513,12 +515,45 @@ compressed bonds kept at D = 1 with zero stiffness, and a fixed life exponent.
    failed at once, the cell rang, the vibration reversed the rest, and every bond failed within
    20,000 steps. The `pcum` run pulverised the same way, because every slip of the ringing adds to
    p_cum. EF must stay well above half the slip bonds reach at collapse, which the calibrated
-   EF ≈ 0.5 does.
+   EF (0.28 for ε′f 0.3) does.
 2. In a single periodic cell the collapse band is the whole cell, so the post-collapse part of a
    damaged run means little; the cycle of collapse is what to read.
 3. Lives at 0.8-0.9 of the lattice strength are hundreds to thousands of cycles with calibrated
    parameters, at about 10-25 s per cycle for 1,200 particles. S-N curves at lower loads need
    cycle jumping (extrapolating D over blocks of cycles), not yet available.
+
+### 6.1 Calibration of `cm EF M` to a Coffin-Manson law
+
+The coupon's own strain-life law is not the bond law: with `cm 0.3 2` (bond ε′f 0.3, c −0.5) the
+coupons follow Δε_p/2 = 0.314 (2N)^−0.595. Bonds slip unevenly, and the coupon collapses before
+every bond reaches D = 1. `examples/fatigue/calibrate_cm.py` fits the coupon law of each (EF, M)
+and proposes the next pair. It uses two scalings that held in every round:
+c_coupon = −k/M with k = 1.19-1.23, and ε′f,coupon = g·EF with g = 1.05-1.11.
+
+Target: ε′f 0.30, c −0.5. This is an illustrative wrought-like law, not a published LPBF 316L fit;
+the published values (for example Pelegatti et al. 2023, doi 10.1111/ffe.13992) could not be
+retrieved here. Coupons: solid LPBF 316L, 500 particles, R = −1, 680-900 MPa amplitude
+(Δε_p 1.4-5.7 %). The 820 MPa control without damage ran 300 cycles with no broken bond, so every
+collapse below is damage. `examples/fatigue/run_calibration.sh` reruns all of it (about 5 h on 4
+cores).
+
+| Round | Bond law | Coupon law (fit of collapsed runs) | Life / target life |
+|---|---|---|---|
+| 0 | `cm 0.3 2` | 0.314 (2N)^−0.595 | 0.34-0.39 |
+| 1 | `cm 0.3 2.4` | 0.334 (2N)^−0.511 | 0.98-1.18 |
+| 2 | `cm 0.26 2.45` | 0.273 (2N)^−0.494 | 0.79-0.95 |
+| 3 | `cm 0.28 2.45` | 0.293 (2N)^−0.493 | 0.94-1.09 (7 runs, two packings) |
+
+At 750-900 MPa a second random packing gives lives 8-12 % shorter than the first, in every round.
+That spread is the size of the round 3 residuals, so round 3 is calibrated to within the model's scatter.
+
+![Calibration](examples/fatigue/calibration_cm.png)
+
+**Recipe for another alloy or setting.** Start from M = 1.21/(−c) and EF = 0.93 ε′f. Run coupons at
+three or four amplitudes giving 50-1000 cycles, then run `calibrate_cm.py --target ε′f c`. One
+correction round was enough here. The k and g factors depend on the yield scatter, packing and
+hardening, so recheck them when those change. The calibrated bond law is applied unchanged to
+lattices of the same alloy and settings.
 
 ## 7. LAMMPS bugs found and patched
 
@@ -583,6 +618,6 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 - **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,
   measured bulk curve) to the Ti-Zr-Nb lattices.
 - **The 4-rank segfault** in large fracture runs.
-- **Fatigue.** Calibrate `cm EF M` on solid coupons against the alloy's Coffin-Manson law (EF ≈
-  1.6 ε′f and M ≈ 1.2/(−c) for 316L with these settings), then lattice S-N data. Lower loads need
+- **Fatigue.** Put a published LPBF 316L (or Ti-6Al-4V) Coffin-Manson law into the calibration of
+  section 6.1 (M = 1.21/(−c), EF = 0.93 ε′f as the start), then lattice S-N data. Lower loads need
   cycle jumping. Larger blocks are needed for a localised collapse band.

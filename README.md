@@ -905,7 +905,7 @@ with `checks.py` and `hardening_sensitivity.py`.
 | `--out-every 0.0001` | Strain between rows of `stress_strain.txt` (default 0.001). Finer output resolves early yield and small-strain moduli. |
 | `--packing rcp` / `shell`, `--poly 0.3`, `--wall constant` | Random close packing instead of the FCC lattice (calibrated to FCC; item 12 of the validation); a random packing that follows a constant-thickness sheet wall; mixed particle sizes (lognormal, relative SD); a constant-thickness sheet wall cut from any packing. |
 | `--relax 20` | Relaxation before loading, 20 τ: damped dynamics at zero strain, the periodic box at zero stress on x, y and z. This is the spring model's geometry optimisation. FCC, `rcp` and `shell` start force-free anyway (rest lengths are the built distances); `--poly` starts with about 4 MPa of residual stress from unbonded small neighbours, which this removes. The model is athermal, so there is no NPT equilibration. |
-| `--fatigue --fatigue-smax 68 --fatigue-r 0.1 --fatigue-cycles 60`, `--fatigue-damage cm 0.5 2` | Stress-controlled cycling instead of monotonic loading (next section). |
+| `--fatigue --fatigue-smax 68 --fatigue-r 0.1 --fatigue-cycles 60`, `--fatigue-damage cm 0.28 2.45` | Stress-controlled cycling instead of monotonic loading (next section). |
 | `--E-s 65.75 --rho-s 6.23 --cell-size 1e-3` | Physical units: `analyze` prints E* in GPa and the rate in s⁻¹ (10⁻⁴ per τ is 325 s⁻¹ for 1 mm cells). |
 
 **Plasticity with strain hardening.** Every bonded pair has two springs in parallel:
@@ -1029,7 +1029,7 @@ LAMMPS:
 python3 meso_tpms.py build --surface gyroid --phase sheet --density 0.30 --packing rcp --periodic \
     --cells 1 --res 10 --nu 0.30 --E-s 176 --rho-s 7.9 --yield-stress 0.480 --hardening 2.50 \
     --break-strain 0.35 --break-tension-only --rebuild --erate 3e-4 \
-    --fatigue --fatigue-smax 68 --fatigue-r 0.1 --fatigue-cycles 60 --fatigue-damage cm 0.5 2 --out runs/F68
+    --fatigue --fatigue-smax 68 --fatigue-r 0.1 --fatigue-cycles 60 --fatigue-damage cm 0.28 2.45 --out runs/F68
 lmp -in runs/F68/in.fatigue                       # LAMMPS with patches/lammps-bpm-hybrid-history.patch
 python3 meso_fatigue.py analyze runs/F68 --csv cycles.csv [--plot sn.png]
 ```
@@ -1053,10 +1053,20 @@ and fails at D = 1 together with its overlay bond.
 | `cm EF M` (recommended) | At each reversal of a bond's slip direction, the slip range Δ of the half cycle just closed adds (Δ/2EF)^M | Coffin-Manson per bond, Δ/2 = EF(2N_f)^(−1/M). Monotonic loading and the first loading of a test are undamaged. EF also sets the bond's monotonic ductility (a range of 2EF is a whole life), so a small EF is not a mere speed-up |
 | `pcum A B PTHR` | D = A·max(0, p_cum − PTHR)^B, p_cum = Σ\|slip\| | The first proposal, kept for comparison: it damages the first loading, its life exponent is −1 whatever B is, and ringing at collapse adds to p_cum |
 
-Calibration: fully reversed solid coupons (`--surface solid --fatigue-r -1`) at two or three
-amplitudes against the alloy's Coffin-Manson law (ε′f, c). `analyze` prints the input law's life at
-each coupon's plastic strain range and EF_match, the EF that would give it. For 316L with the
-settings above, EF ≈ 1.6 ε′f and M ≈ 1.2/(−c).
+Calibration (FINDINGS 6.1): run fully reversed solid coupons (`--surface solid --fatigue-r -1`)
+at three or four amplitudes, then fit them against the alloy's Coffin-Manson law (ε′f, c):
+
+```bash
+python3 examples/fatigue/calibrate_cm.py --target 0.30 -0.5 runs/cpn_* --plot cal.png
+```
+
+The script fits the coupons' own strain-life law for each `cm EF M` and proposes the next EF and M.
+For 316L with the settings above, start from M = 1.21/(−c) and EF = 0.93 ε′f. `cm 0.28 2.45`
+reproduces 0.30 (2N)^−0.5 to within ±10 % in life over Δε_p 1.5-5.7 %, about the scatter between
+two random packings. That target is illustrative; use the alloy's published values.
+`examples/fatigue/run_calibration.sh` reruns the calibration.
+
+![Calibration](examples/fatigue/calibration_cm.png)
 
 ![Fatigue checks](examples/fatigue/fatigue_checks.png)
 
