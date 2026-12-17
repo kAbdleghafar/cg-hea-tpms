@@ -858,6 +858,21 @@ class TestMesoGeometry(unittest.TestCase):
             M.write(el, d, 1e-3, 0.01, rebuild=True, fatigue=dict(fat, damage=None))
             self.assertIn("break no smooth no", open(os.path.join(d, "in.fatigue")).read())
 
+    def test_calibrate_cm_fit(self):
+        """examples/fatigue/calibrate_cm.py: the Coffin-Manson fit recovers eps_f' and c exactly from
+        lives that follow the law; runouts are not fitted; fewer than two lives give no fit."""
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples", "fatigue")
+        spec = importlib.util.spec_from_file_location("calibrate_cm", os.path.join(here, "calibrate_cm.py"))
+        cal = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cal)
+        ef, c = 0.3, -0.5
+        rows = [dict(deps_p=d, N_f=0.5 * (d / (2 * ef)) ** (1 / c)) for d in (0.01, 0.02, 0.04)]
+        rows.append(dict(deps_p=0.005, N_f=None))
+        a, b = cal.fit(rows)
+        self.assertAlmostEqual(a, ef, places=9)
+        self.assertAlmostEqual(b, c, places=9)
+        self.assertIsNone(cal.fit(rows[:1] + rows[3:]))
+
     def test_fcc_sites_anisotropic(self):
         cube = self.M.fcc_sites(5)
         cube = cube[np.all(cube < [3, 5, 4], axis=1)]
