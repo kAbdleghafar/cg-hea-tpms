@@ -873,6 +873,27 @@ class TestMesoGeometry(unittest.TestCase):
         self.assertAlmostEqual(b, c, places=9)
         self.assertIsNone(cal.fit(rows[:1] + rows[3:]))
 
+    def test_long_runs_breaks(self):
+        """examples/fatigue/plot_long_runs.py: peak rows are read with and without damage columns,
+        valleys are skipped, and bond breaks are the drops in bond count between peaks."""
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples", "fatigue")
+        spec = importlib.util.spec_from_file_location("plot_long_runs", os.path.join(here, "plot_long_runs.py"))
+        lr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lr)
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "cycles.txt"), "w") as f:
+                f.write("# cycle half step strain stress(E_s) lateral_strain bonds D_max D_sum\n"
+                        "1 peak 10 0.06 4e-4 0.02 100 0.1 1\n1 valley 20 0.05 4e-5 0.02 100 0.1 1\n"
+                        "2 peak 30 0.07 4e-4 0.02 98 0.2 2\n3 peak 50 0.08 4e-4 0.02 98 0.3 3\n"
+                        "4 peak 70 0.14 4e-4 0.03 95 0.4 4\n")
+            rows = lr.read_peaks(d)
+            self.assertEqual([r["cycle"] for r in rows], [1, 2, 3, 4])
+            self.assertEqual(rows[2]["D_max"], 0.3)
+            self.assertEqual(lr.breaks(rows), [(2, 2), (4, 3)])
+            with open(os.path.join(d, "cycles.txt"), "w") as f:
+                f.write("# cycle half step strain stress(E_s) lateral_strain bonds\n1 peak 10 0.06 4e-4 0.02 100\n")
+            self.assertIsNone(lr.read_peaks(d)[0]["D_max"])
+
     def test_fcc_sites_anisotropic(self):
         cube = self.M.fcc_sites(5)
         cube = cube[np.all(cube < [3, 5, 4], axis=1)]
