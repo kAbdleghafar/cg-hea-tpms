@@ -1,7 +1,7 @@
 #!/bin/bash
 # Calibration of fatigue/damage cm EF M to a bulk Coffin-Manson law (FINDINGS.md section 6.1), with
 # solid LPBF 316L coupons at R = -1. Needs LAMMPS patched with patches/lammps-bpm-hybrid-history.patch.
-#   LMP=/path/to/lmp bash examples/fatigue/run_calibration.sh OUTDIR        (about 5 h on 4 cores)
+#   LMP=/path/to/lmp bash examples/fatigue/run_calibration.sh OUTDIR        (about 8 h on 4 cores)
 #   python3 examples/fatigue/calibrate_cm.py --target 0.30 -0.5 OUTDIR/* --plot cal.png
 # Round 1 starts from M = 1.2/(-c), EF = eps_f'; rounds 2 and 3 are the (EF, M) calibrate_cm.py proposed.
 # The target 0.30 (2N)^-0.5 is illustrative, not a published LPBF 316L law: put the alloy's own values in.
@@ -22,6 +22,10 @@ b() { n=$1; shift; python3 "$HERE/meso_tpms.py" build $CPN "$@" --out "$OUT/$n" 
   for s in 750 820 900; do                                               # a second packing (scatter)
     b r3s2_$s --fatigue-smax $s --fatigue-cycles 800 --fatigue-damage cm 0.28 2.45 --packing-seed 2 --seed 2
   done
+  # the calibrated law in the gyroid sheet lattice (0.30, R = 0.1), and no-damage controls
+  LAT="--surface gyroid --phase sheet --density 0.300 --res 10 --erate 3e-4 --fatigue-r 0.1 --fatigue-dump peak"
+  for s in 68 70 71 72; do b K$s $LAT --fatigue-smax $s --fatigue-cycles 400 --fatigue-damage cm 0.28 2.45; done
+  for s in 71 72; do b C$s $LAT --fatigue-smax $s --fatigue-cycles 150; done
 } > "$OUT/dirs.txt"
 run() { cd "$1" && $LMP -in in.fatigue -log log.lammps -nocite > out 2>&1; }
 export -f run; export LMP

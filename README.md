@@ -1063,7 +1063,10 @@ python3 examples/fatigue/calibrate_cm.py --target 0.30 -0.5 runs/cpn_* --plot ca
 The script fits the coupons' own strain-life law for each `cm EF M` and proposes the next EF and M.
 For 316L with the settings above, start from M = 1.21/(−c) and EF = 0.93 ε′f. `cm 0.28 2.45`
 reproduces 0.30 (2N)^−0.5 to within ±10 % in life over Δε_p 1.5-5.7 %, about the scatter between
-two random packings. That target is illustrative; use the alloy's published values.
+two random packings. That target is illustrative; use the alloy's published values. With this law the
+gyroid sheet lattice (0.30, R = 0.1) breaks no bond in 400 cycles at 68-71 MPa (0.93-0.97 of its
+strength). Damage reaches 0.38-0.77 and lowers E_unl, and first bond failures are extrapolated near
+cycles 500-1,000. At 72 MPa the cell collapses by ratcheting, at cycle 64 (77 without damage).
 `examples/fatigue/run_calibration.sh` reruns the calibration.
 
 ![Calibration](examples/fatigue/calibration_cm.png)

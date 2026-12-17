@@ -555,6 +555,29 @@ correction round was enough here. The k and g factors depend on the yield scatte
 hardening, so recheck them when those change. The calibrated bond law is applied unchanged to
 lattices of the same alloy and settings.
 
+**The calibrated law in the lattice** (gyroid sheet 0.30, 1,201 particles, R = 0.1, `cm 0.28 2.45`,
+400-cycle cap; the strength is 73 MPa):
+
+| σ_max | Collapse | Largest D at 400 | Damage rate, cycles 300-400 | Peak strain, cycle 400 | E_unl, cycle 1 → 400 (GPa) |
+|---|---|---|---|---|---|
+| 68 MPa | none | 0.38 | 0.0010 / cycle | 5.44 % | 9.25 → 8.46 |
+| 70 MPa | none | 0.50 | 0.0013 / cycle | 7.05 % | 8.09 → 7.00 |
+| 71 MPa | none | 0.77 | 0.0022 / cycle | 8.58 % | 7.41 → 5.76 |
+| 72 MPa | cycle 64 (77 without damage) | 0.27 | — | — | — |
+
+- **No bond broke in 400 cycles at any load.** At 68-71 MPa damage only softens the cell. Its
+  growth rate rises slowly with D, which puts the first bond failures near cycle 500 (71 MPa),
+  800 (70 MPa) and 1,000 (68 MPa). These are extrapolations, not simulated.
+- **Damage against no damage at 71 MPa, cycle 150:** peak strain 8.31 % vs 8.19 %, E_unl 6.10 vs
+  6.29 GPa. The control stops ratcheting (8.19 % at cycle 150, +0.03 % over the last 50 cycles). The
+  damaged cell keeps going (+0.12 % per 100 cycles by cycle 400).
+- **72 MPa (0.98 of the strength) is ratcheting collapse, not fatigue.** The undamaged cell also
+  collapses, at cycle 77; damage brings it forward to 64.
+- With the illustrative 316L law the one-cell lattice therefore has a low-cycle life of order
+  10³ cycles at 0.93-0.97 of its strength. Its S-N curve is steep because the slip per cycle falls
+  quickly with load (plastic strain range 0.29 % at 68 MPa, 0.65 % at 71 MPa). Lives at lower loads
+  need cycle jumping.
+
 ## 7. LAMMPS bugs found and patched
 
 All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
