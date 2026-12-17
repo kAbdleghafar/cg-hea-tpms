@@ -1077,6 +1077,13 @@ damage), and at 72 MPa every cell collapses by ratcheting (cycle 64, 77 without 
 
 ![Long lattice runs](examples/fatigue/long_runs.png)
 
+The published LPBF 316L law (Pelegatti et al. 2023, doi 10.1111/ffe.13992: ε′f 0.668, c −0.597,
+R = −1) is in FINDINGS 6.1; the recipe's starting point for it is `cm 0.62 2.03` (not yet run).
+Ratcheting and fatigue are told apart by running the same packing with damage on and off
+(FINDINGS 6.2; `examples/fatigue/plot_ratchet_vs_fatigue.py`):
+
+![Ratcheting and fatigue](examples/fatigue/ratchet_vs_fatigue.png)
+
 ![Fatigue checks](examples/fatigue/fatigue_checks.png)
 
 Checks (FINDINGS section 6; `examples/fatigue/run_fatigue_checks.sh` reruns them, about 6 h on

@@ -39,7 +39,7 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   bonds in tension only and removes fully damaged bonds with their overlay. Calibrated on solid
   coupons (section 6.1): with M = 1.21/(−c) and EF = 0.93 ε′f the coupons follow the bulk
   Coffin-Manson law to within ±10 % in life. The target law used is illustrative (ε′f 0.30,
-  c −0.5); published LPBF 316L values have not been put in yet. In the gyroid sheet lattice (0.30)
+  c −0.5); the published LPBF 316L fit (ε′f 0.668, c −0.597, section 6.1) is not yet calibrated. In the gyroid sheet lattice (0.30)
   this law gives a simulated life of 438 cycles at 71 MPa (0.97 of the strength; the control without
   damage settles and runs out at 700) and a runout at 1,200 cycles with 22 broken bonds at 70 MPa.
 - **Seven LAMMPS bugs were found and patched**, and four bond keywords added
@@ -532,9 +532,8 @@ every bond reaches D = 1. `examples/fatigue/calibrate_cm.py` fits the coupon law
 and proposes the next pair. It uses two scalings that held in every round:
 c_coupon = −k/M with k = 1.19-1.23, and ε′f,coupon = g·EF with g = 1.05-1.11.
 
-Target: ε′f 0.30, c −0.5. This is an illustrative wrought-like law, not a published LPBF 316L fit;
-the published values (for example Pelegatti et al. 2023, doi 10.1111/ffe.13992) could not be
-retrieved here. Coupons: solid LPBF 316L, 500 particles, R = −1, 680-900 MPa amplitude
+Target: ε′f 0.30, c −0.5. This is an illustrative wrought-like law, not a published LPBF 316L fit.
+The published fit has since been found (below, not yet used). Coupons: solid LPBF 316L, 500 particles, R = −1, 680-900 MPa amplitude
 (Δε_p 1.4-5.7 %). The 820 MPa control without damage ran 300 cycles with no broken bond, so every
 collapse below is damage. `examples/fatigue/run_calibration.sh` reruns all of it (about 8 h on 4
 cores; `LONG=1` adds the 1,200-cycle lattice runs, about 7 h more).
@@ -615,6 +614,61 @@ same packing; `examples/fatigue/plot_long_runs.py`, data in `long_runs.csv`):
   cycle falls quickly with load (plastic strain range 0.29 % at 68 MPa, 0.65 % at 71 MPa). Lives at
   lower loads need cycle jumping.
 
+**Published LPBF 316L law (not yet used).** Pelegatti et al., Fatigue Fract. Eng. Mater. Struct.
+46 (2023) 2195-2211, doi 10.1111/ffe.13992 (open access), Table 3, own Manson-Coffin fit:
+ε_a = (σ′f/E)(2N_f)^b + ε′f (2N_f)^c with σ′f/E = 0.005242, b = −0.0845, **ε′f = 0.66849,
+c = −0.5965** (R² 0.917), ε_a the strain amplitude. Material: vertical rods (Concept Laser M2,
+island scanning), stress relieved 550 °C 6 h, machined to ASTM E606 dog-bones, density > 99.9 %;
+strain control at R = −1, room temperature, ε_a 0.3-1.2 %. That range reaches a plastic amplitude
+of about 0.9 % (2N_f ≈ 1,300 at ε_a 1.2 %); the coupons above (0.7-2.9 %) would extrapolate the law.
+Over the coupon range it gives lives 1.1-1.8 times the illustrative law. The recipe's starting
+point is `cm 0.62 2.03` (EF = 0.93 ε′f, M = 1.21/(−c)), to be checked by one calibration round,
+since k and g were measured at c = −0.5. Other LPBF 316L data (for example Kluczyński et al.,
+Materials 13 (2020) 5737, R = 0.1, with heat treatments) show the law changes with porosity and
+post-treatment.
+
+### 6.2 Ratcheting and fatigue
+
+Under stress control with a tensile mean stress (R = 0.1) two different things can end a run:
+
+- **Ratcheting** is plasticity, not damage. Each cycle leaves a little net plastic strain in the
+  direction of the mean stress, so the loop moves to larger strain. The material is not weakened;
+  if the increments die out the cell *shakes down* to a closed, repeating loop. If they grow the
+  cell stretches until it collapses. It needs a mean stress and loads near the limit load, and
+  it is governed by σ_max and the mean stress.
+- **Fatigue** is damage. The plastic strain range of each cycle (Δε_p) accumulates damage
+  (micro-cracks; here D on the bonds) even at zero mean stress (R = −1, the coupons above). The
+  structure loses stiffness, bonds break and a crack grows. It is governed by Δε_p (Coffin-Manson)
+  and continues at loads where plasticity alone would shake down.
+
+In the model a run without damage can only ratchet (or break bonds by the monotonic break strain);
+a run with damage can do both, and each feeds the other: ratcheting raises the slip per cycle,
+damage softens the cell and makes it ratchet. The clean test is the same packing with damage on
+and off. At 71 MPa:
+
+![Ratcheting and fatigue](examples/fatigue/ratchet_vs_fatigue.png)
+
+| Run (71 MPa, R 0.1) | Mean strain, cycle 100 → end | E_unl, cycle 100 → end (GPa) | End |
+|---|---|---|---|
+| Shakedown (packing 1, no damage) | 7.66 → 7.72 % (cycle 700) | 6.30 → 6.27 | runout, 700 |
+| Ratcheting (packing 2, no damage) | 7.94 → 9.13 % (cycle 140) → 13.2 % | 6.25 → 5.47 (cycle 140) | collapse, 167 |
+| Fatigue (packing 1, damage) | 7.73 → 8.03 % (cycle 403) → 12.8 % | 6.16 → 5.75 (cycle 403) | collapse, 438 |
+
+- **Shakedown:** after about 100 cycles the loop repeats; mean strain and stiffness stop changing.
+- **Ratcheting:** the loop keeps the same shape for 100 cycles but walks to larger strain, faster
+  each cycle. As the cell stretches its geometry changes, so its unloading stiffness falls too,
+  without any damage. A falling stiffness alone therefore does not prove fatigue in a lattice.
+- **Fatigue:** for 400 cycles the damaged cell looks like the shakedown run, but it never settles:
+  over cycles 300-400 mean strain rises 0.001 % and E_unl falls 0.0016 GPa per cycle (twice that
+  by cycle 400), while the control changes 20-50 times less. At cycle 403
+  the damaged loop sits to the right of, and leans more than, the undamaged loop. Then bonds break
+  (cycle 404) and the cell ratchets to collapse in 34 cycles: fatigue starts the failure and
+  ratcheting finishes it.
+- Reading a lattice test the same way: a life that is set by the cycle-1 strain and the mean
+  stress, with little change in Δε_p, is ratcheting; a long stable stretch with slowly falling
+  stiffness and then a sudden loss is fatigue. Near the strength the two overlap and a packing can
+  decide which happens first (section 6.1, packing 2).
+
 ## 7. LAMMPS bugs found and patched
 
 All in the BPM package (stable 30 Sep 2026, also in 22 Jul 2025), fixed in
@@ -678,7 +732,7 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 - **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,
   measured bulk curve) to the Ti-Zr-Nb lattices.
 - **The 4-rank segfault** in large fracture runs.
-- **Fatigue.** Put a published LPBF 316L (or Ti-6Al-4V) Coffin-Manson law into the calibration of
-  section 6.1 (M = 1.21/(−c), EF = 0.93 ε′f as the start), then lattice S-N data over several
+- **Fatigue.** Put the published LPBF 316L law (Pelegatti et al. 2023: ε′f 0.668, c −0.597, section
+  6.1) into the calibration, starting from `cm 0.62 2.03`, then lattice S-N data over several
   packings (at 0.97 of the strength one packing shakes down and another ratchets to collapse).
   Lower loads need cycle jumping. Larger blocks are needed for a localised collapse band.
