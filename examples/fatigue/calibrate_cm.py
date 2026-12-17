@@ -66,7 +66,7 @@ def main():
         groups[(r["EF"], r["M"])].append(r)
     print(f"target: deps_p/2 = {ef_t:g} (2N)^{c_t:g}")
     fits = {}
-    for (ef, m), g in sorted(groups.items()):
+    for (ef, m), g in groups.items():                        # in the order the runs were given
         print(f"\ncm {ef:g} {m:g}:")
         print(f"  {'run':>14} {'MPa':>6} {'deps_p%':>8} {'N_f':>7} {'N_target':>9}")
         for r in sorted(g, key=lambda v: v["smax"]):
@@ -102,7 +102,7 @@ def plot(path, groups, fits, ef_t, c_t):
     fig, ax = plt.subplots(figsize=(5.6, 4.0))
     n2 = np.logspace(1.5, 3.8, 50)
     ax.plot(n2, 100 * ef_t * n2 ** c_t, color=INK, lw=1.4, ls="--", label=f"target  {ef_t:g} (2N)$^{{{c_t:g}}}$")
-    for k, ((ef, m), g) in enumerate(sorted(groups.items())):
+    for k, ((ef, m), g) in enumerate(groups.items()):
         col = C[k % len(C)]
         done = [r for r in g if r["N_f"]]
         run = [r for r in g if not r["N_f"]]
@@ -111,11 +111,18 @@ def plot(path, groups, fits, ef_t, c_t):
         if run:
             ax.plot([2 * r["cycles_run"] for r in run], [50 * r["deps_p"] for r in run], ">", ms=7,
                     color=col, mec="white", mew=1.5)
-        if (ef, m) in fits:
+        if (ef, m) in fits:                                  # fit over the range of its lives
             a, c = fits[(ef, m)]
-            ax.plot(n2, 100 * a * n2 ** c, color=col, lw=1.2, alpha=0.7)
+            x = np.logspace(np.log10(min(2 * r["N_f"] for r in done) / 1.3),
+                            np.log10(max(2 * r["N_f"] for r in done) * 1.3), 20)
+            ax.plot(x, 100 * a * x ** c, color=col, lw=1.2, alpha=0.7)
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
     ax.set_xscale("log")
     ax.set_yscale("log")
+    ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.yaxis.set_minor_formatter(NullFormatter())
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     ax.set_xlabel("reversals to collapse, 2N$_f$", fontsize=9, color=INK)
     ax.set_ylabel("plastic strain amplitude, Δε$_p$/2 (%)", fontsize=9, color=INK)
     ax.set_title("Solid 316L coupons, R = −1: coupon law vs target", fontsize=9.5, loc="left", color=INK)
