@@ -793,6 +793,71 @@ class TestMesoGeometry(unittest.TestCase):
         self.assertNotIn("rvis", res)
         self.assertEqual(meta["relax"], 20)
 
+    def test_fatigue_input(self):
+        """--fatigue: in.fatigue with the stress-controlled loop (deform direction flipped by fix halt at
+        sigma_max / sigma_min), the fatigue/damage keyword on the plastic substyle only, the analysis of a
+        synthetic run; monotonic inputs unchanged; bad combinations refused."""
+        import tempfile
+        import meso_fatigue as MF
+        M = self.M
+        s = M.build("solid", "solid", 1.0, (1, 1, 1), 4, periodic=True, yield_strain=0.006, hardening=0.01,
+                    break_strain=0.1, break_tension_only=True)
+        fat = dict(smax=0.004, r=0.1, cycles=3, max_strain=0.14, dump="peak", damage=["cm", 0.3, 2])
+        with tempfile.TemporaryDirectory() as d:
+            M.write(s, d, 1e-3, 0.01, rebuild=True)
+            mono = open(os.path.join(d, "in.compress")).read()
+            os.remove(os.path.join(d, "in.compress"))
+            M.write(s, d, 1e-3, 0.01, rebuild=True, fatigue=fat)
+            self.assertFalse(os.path.exists(os.path.join(d, "in.compress")))
+            txt = open(os.path.join(d, "in.fatigue")).read()
+            meta = json.load(open(os.path.join(d, "meso.json")))
+            # a synthetic 2-cycle run: E = 1, peak 0.004, valley 0.0004
+            ss = [[0, 0, 0], [10, 0.001, 0.001], [20, 0.004, 0.004], [30, 0.0046, 0.004], [40, 0.002, 0.0004],
+                  [50, 0.0048, 0.004], [60, 0.0022, 0.0004]]
+            with open(os.path.join(d, "stress_strain.txt"), "w") as f:
+                f.write("# x\n# step strain stress\n" + "".join(f"{a} {b} {c} 0 1 0 1 0 0\n" for a, b, c in ss))
+            nb = 2 * meta["n_bonds"]
+            with open(os.path.join(d, "cycles.txt"), "w") as f:
+                f.write(f"# head\n1 peak 30 0.0046 0.004 0 {nb} 0 0\n1 valley 40 0.002 0.0004 0 {nb} 0.1 1\n"
+                        f"2 peak 50 0.0048 0.004 0 {nb} 0.1 1\n2 valley 60 0.0022 0.0004 0 {nb - 4} 0.2 2\n")
+            _, rows, nf = MF.read_cycles(d)
+        self.assertNotIn("fatigue/damage", mono)
+        bs = [l for l in txt.splitlines() if l.startswith("bond_style")][0]
+        self.assertIn("bpm/spring/plastic break/compression no fatigue/damage cm 0.3 2 bpm/spring", bs)
+        self.assertEqual(bs.count("fatigue/damage"), 1)
+        self.assertNotIn("erate -${erate} remap x", txt)              # no monotonic deform
+        self.assertIn("fix             hhi all halt 10 v_stress >= ${smax} error continue", txt)
+        self.assertIn("fix             hlo all halt 10 v_stress <= ${smin} error continue", txt)
+        self.assertIn("variable        smin equal 0.0004", txt)
+        self.assertIn("variable        c loop 3", txt)
+        self.assertIn("compute         dmax all reduce max c_bdmg inputs local", txt)
+        self.assertEqual(meta["fatigue"]["damage"], ["cm", 0.3, 2])
+        self.assertEqual([r["cycle"] for r in rows], [1, 2])
+        self.assertIsNone(nf)
+        self.assertAlmostEqual(rows[1]["ratchet"], 0.0002)
+        self.assertAlmostEqual(rows[0]["E_unl"], 0.0036 / 0.0026)
+        self.assertAlmostEqual(rows[0]["deps_p"], 0.0026 - 0.0036)    # E0 = 1 from the first loading
+        self.assertEqual(rows[1]["broken_bonds"], 4)
+        self.assertAlmostEqual(rows[1]["D_max"], 0.1)
+        # R < 0: fully reversed, tension collapse check; refused combinations
+        rev = MF.loop_input(0.004, -1, 5, 0.14, 1e-3, 10, 100)
+        self.assertIn("v_strn <= -0.14", rev)
+        self.assertIn("COLLAPSE (tension)", rev)
+        self.assertEqual(MF.damage_keyword(["pcum", 1, 1, 0.005]), " fatigue/damage pcum 1 1 0.005")
+        for bad in (["cm", 0.3], ["cm", 0, 2], ["pcum", 1, 1], ["x", 1, 2]):
+            with self.assertRaises(ValueError):
+                MF.damage_keyword(bad)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                M.write(s, d, 1e-3, 0.01, rebuild=False, fatigue=fat)          # damage needs --rebuild
+            with self.assertRaises(ValueError):
+                M.write(s, d, 1e-3, 0.01, rebuild=True, tension=True, fatigue=fat)
+            el = M.build("solid", "solid", 1.0, (1, 1, 1), 4, periodic=True)
+            with self.assertRaises(ValueError):
+                M.write(el, d, 1e-3, 0.01, rebuild=True, fatigue=fat)          # damage needs plastic bonds
+            M.write(el, d, 1e-3, 0.01, rebuild=True, fatigue=dict(fat, damage=None))
+            self.assertIn("break no smooth no", open(os.path.join(d, "in.fatigue")).read())
+
     def test_fcc_sites_anisotropic(self):
         cube = self.M.fcc_sites(5)
         cube = cube[np.all(cube < [3, 5, 4], axis=1)]

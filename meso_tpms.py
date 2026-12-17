@@ -562,13 +562,16 @@ def physical(E_s=None, rho_s=None, cell=None):
 
 
 def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_every=0.001, tension=False,
-          checkpoint=0.0, rebuild=False, friction=0.0, relax=0.0):
+          checkpoint=0.0, rebuild=False, friction=0.0, relax=0.0, fatigue=None):
     """Writes tpms.data, in.compress (in.resume with checkpoint) and meso.json. friction > 0: frictional
     contacts between unbonded particles (pair granular; needs rebuild and LAMMPS with GRANULAR).
     relax > 0: a relaxation stage of this length (tau) before loading: damped dynamics (fix viscous, damping
     time relax/10) at zero strain, the periodic box held at zero stress on all three axes, so the residual
     forces of the as-built packing fade (the spring model's geometry optimisation; it is athermal, there is
-    no temperature to equilibrate). Velocities are then zeroed and the loading starts from the relaxed box."""
+    no temperature to equilibrate). Velocities are then zeroed and the loading starts from the relaxed box.
+    fatigue: dict(smax, r, cycles, max_strain, dump, damage) writes in.fatigue (stress-controlled cycling,
+    meso_fatigue.py) instead of in.compress; smax in units of E_s; damage = None or [mode, values...] of
+    the bond keyword fatigue/damage (patched LAMMPS)."""
     if friction < 0:
         raise ValueError("--friction must be >= 0")
     if friction > 0 and not rebuild:
@@ -588,7 +591,21 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     ndump = max(nout, 100 * int(round(dump_every / (erate * dt) / 100)))
     plastic = s["yield_strain"] > 0
     style = "bpm/spring/plastic" if plastic else "bpm/spring"
-    kw = " break no smooth no" if s["ecrit"] > 1e5 else ""
+    dkw = ""
+    if fatigue:
+        import meso_fatigue
+        if not s["periodic"] or tension:
+            raise ValueError("--fatigue needs --periodic (compression-compression cycling of the cell)")
+        if checkpoint > 0:
+            raise ValueError("--fatigue does not support --checkpoint")
+        if fatigue.get("damage"):
+            if not plastic:
+                raise ValueError("--fatigue-damage needs plastic bonds (--yield-stress or --yield-strain)")
+            if not rebuild:
+                raise ValueError("--fatigue-damage needs --rebuild (patched LAMMPS)")
+            dkw = meso_fatigue.damage_keyword(fatigue["damage"])
+    # fatigue/damage removes bonds at D = 1, so bonds must be breakable (no break strain: ecrit 1, never met)
+    kw = " break no smooth no" if s["ecrit"] > 1e5 and not dkw else (" smooth no" if s["ecrit"] > 1e5 else "")
     if s.get("break_tension_only"):             # patched LAMMPS: compressed bonds neither break nor soften
         kw += " break/compression no"
     if s.get("break_triax"):                    # patched LAMMPS: stress-state dependent break strain
@@ -622,10 +639,11 @@ def write(s, out, erate=1e-3, strain=0.05, dump_every=0.01, units=None, out_ever
     if vkw and s.get("volume_r0"):
         vkw += " volume/r0 yes"                 # a_v per unit rest length (patched LAMMPS, item 7)
     if len(styles) > 1:
-        bstyle = "hybrid " + " ".join(st + kw + (vkw if st == "bpm/spring" else "") for st in styles)
+        bstyle = "hybrid " + " ".join(st + kw + (vkw if st == "bpm/spring" else "")
+                                      + (dkw if st == "bpm/spring/plastic" else "") for st in styles)
         coeffs = "\n".join(f"bond_coeff      {i + 1} {st} {c}       # {cm}" for i, (_, st, c, cm) in enumerate(table))
     else:
-        bstyle = styles[0] + kw + vkw
+        bstyle = styles[0] + kw + vkw + dkw
         coeffs = "\n".join(f"bond_coeff      {i + 1} {c}       # {cm}" for i, (_, st, c, cm) in enumerate(table))
     with open(os.path.join(out, "tpms.data"), "w") as f:
         f.write(f"mesoscale TPMS {s['surface']} {s['phase']} rho={s['density']:.4f} "
@@ -816,12 +834,19 @@ dump            d1 all custom {ndump} tpms.dump id type x y z c_nb
 dump_modify     d1 sort id
 run             ${{nsteps}}
 """
+    if fatigue:
+        body = body.replace("fix             def all deform 1 z erate -${erate} remap x\n", "")
+        sig_note = (f" = {fatigue['smax'] * 1000 * u['E_s_GPa']:.4g} MPa" if u else "")
+        tail = meso_fatigue.loop_input(fatigue["smax"], fatigue["r"], fatigue["cycles"], fatigue["max_strain"],
+                                       erate, nout, ndump, fatigue.get("dump", "peak"), bool(dkw), sig_note)
+        head = head.replace("#   lmp -in in.compress                       (override: -var erate 2.5e-4 -var strain 0.1)",
+                            "#   lmp -in in.fatigue                        (stress-controlled cycling, meso_fatigue.py)")
     if checkpoint > 0:
         nck = max(nout, nout * int(round(checkpoint / (erate * dt) / nout)))
         tail = tail.replace("run             ${nsteps}\n",
                             f"restart         {nck} restart.*      # checkpoints: continue with lmp -in in.resume\n"
                             "run             ${nsteps}\n")
-    with open(os.path.join(out, "in.compress"), "w") as f:
+    with open(os.path.join(out, "in.fatigue" if fatigue else "in.compress"), "w") as f:
         f.write(head + rlx + body + tail)
     if checkpoint > 0:
         with open(os.path.join(out, "in.resume"), "w") as f:
@@ -841,6 +866,8 @@ run             ${{nsteps}}
         meta["friction"] = friction
     if relax > 0:
         meta["relax"] = relax
+    if fatigue:
+        meta["fatigue"] = dict(fatigue, damage=list(fatigue.get("damage") or []) or None)
     with open(os.path.join(out, "meso.json"), "w") as f:
         json.dump(meta, f, indent=2, default=float)
     return meta
@@ -1040,6 +1067,21 @@ def main():
                            help="rebuild neighbour lists as usual; needs LAMMPS patched with "
                                 "patches/lammps-bpm-hybrid-history.patch when the hardening overlay is on "
                                 "(unpatched: lists built once); allows --checkpoint and MPI runs")
+            b.add_argument("--fatigue", action="store_true",
+                           help="stress-controlled compression-compression cycling (needs --periodic): writes "
+                                "in.fatigue instead of in.compress (meso_fatigue.py analyze RUN for the cycles)")
+            b.add_argument("--fatigue-smax", type=float,
+                           help="peak compressive stress of a cycle (MPa with --E-s, else units of E_s)")
+            b.add_argument("--fatigue-r", type=float, default=0.1, help="stress ratio sigma_min/sigma_max (0.1)")
+            b.add_argument("--fatigue-cycles", type=int, default=15, help="number of cycles (15)")
+            b.add_argument("--fatigue-max-strain", type=float, default=0.14,
+                           help="collapse: stop when the strain reaches this (0.14)")
+            b.add_argument("--fatigue-dump", choices=["peak", "continuous", "none"], default="peak",
+                           help="tpms.dump frames: at every peak (default), every --dump-every, or none")
+            b.add_argument("--fatigue-damage", nargs="+", metavar="MODE/VALUE",
+                           help="bond damage under cycling (patched LAMMPS, needs --rebuild and plastic bonds): "
+                                "'cm EF M' (Coffin-Manson per slip reversal, recommended) or "
+                                "'pcum ALPHA BETA PTHR' (cumulative slip); see meso_fatigue.py")
             b.add_argument("--tension", action="store_true",
                            help="stretch instead of compress (with --periodic; stress and strain tension positive), "
                                 "e.g. to calibrate --break-strain on a periodic solid")
@@ -1169,10 +1211,19 @@ def main():
         except ValueError as e:
             print(f"SKIP {e}")
             continue
+        fat = None
+        if getattr(a, "fatigue", False):
+            if not a.fatigue_smax:
+                ap.error("--fatigue needs --fatigue-smax")
+            fat = dict(smax=a.fatigue_smax / (1000.0 * a.E_s) if a.E_s else a.fatigue_smax, r=a.fatigue_r,
+                       cycles=a.fatigue_cycles, max_strain=a.fatigue_max_strain, dump=a.fatigue_dump,
+                       damage=a.fatigue_damage, E_s_GPa=a.E_s)
+        elif getattr(a, "fatigue_damage", None):
+            ap.error("--fatigue-damage needs --fatigue")
         m = write(s, out, erate, a.strain, a.dump_every, units=units, out_every=a.out_every,
                   tension=getattr(a, "tension", False), checkpoint=getattr(a, "checkpoint", 0.0),
                   rebuild=getattr(a, "rebuild", False), friction=getattr(a, "friction", 0.0),
-                  relax=getattr(a, "relax", 0.0))
+                  relax=getattr(a, "relax", 0.0), fatigue=fat)
         print(f"{out:40s} {m['n_particles']:>9,d} particles {m['n_bonds']:>10,d} bonds  rho {m['density']:.3f}"
               f"  removed {m['removed']}  steps {m['steps']:,}  erate*H {m['quasi_static_number']:.2g}"
               + (f"  ({m['erate_per_s']:.3g} 1/s)" if units else ""))
