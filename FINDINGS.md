@@ -39,7 +39,9 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   bonds in tension only and removes fully damaged bonds with their overlay. Calibrated on solid
   coupons (section 6.1): with M = 1.21/(−c) and EF = 0.93 ε′f the coupons follow the bulk
   Coffin-Manson law to within ±10 % in life. The target law used is illustrative (ε′f 0.30,
-  c −0.5); the published LPBF 316L fit (ε′f 0.668, c −0.597, section 6.1) is not yet calibrated. In the gyroid sheet lattice (0.30)
+  c −0.5). The published LPBF 316L fit (Pelegatti et al. 2023: ε′f 0.668, c −0.597) is calibrated
+  too, in two rounds, with `cm 0.552 2.0` (lives 0.96-0.99 of the law on one packing, 0.86-0.89 on a
+  second). In the gyroid sheet lattice (0.30)
   this law gives a simulated life of 438 cycles at 71 MPa (0.97 of the strength; the control without
   damage settles and runs out at 700) and a runout at 1,200 cycles with 22 broken bonds at 70 MPa.
 - **Seven LAMMPS bugs were found and patched**, and four bond keywords added
@@ -533,7 +535,7 @@ and proposes the next pair. It uses two scalings that held in every round:
 c_coupon = −k/M with k = 1.19-1.23, and ε′f,coupon = g·EF with g = 1.05-1.11.
 
 Target: ε′f 0.30, c −0.5. This is an illustrative wrought-like law, not a published LPBF 316L fit.
-The published fit has since been found (below, not yet used). Coupons: solid LPBF 316L, 500 particles, R = −1, 680-900 MPa amplitude
+The published LPBF 316L fit is calibrated below with the same coupons. Coupons: solid LPBF 316L, 500 particles, R = −1, 680-900 MPa amplitude
 (Δε_p 1.4-5.7 %). The 820 MPa control without damage ran 300 cycles with no broken bond, so every
 collapse below is damage. `examples/fatigue/run_calibration.sh` reruns all of it (about 8 h on 4
 cores; `LONG=1` adds the 1,200-cycle lattice runs, about 7 h more).
@@ -552,8 +554,9 @@ That spread is the size of the round 3 residuals, so round 3 is calibrated to wi
 
 **Recipe for another alloy or setting.** Start from M = 1.21/(−c) and EF = 0.93 ε′f. Run coupons at
 three or four amplitudes giving 50-1000 cycles, then run `calibrate_cm.py --target ε′f c`. One
-correction round was enough here. The k and g factors depend on the yield scatter, packing and
-hardening, so recheck them when those change. The calibrated bond law is applied unchanged to
+correction round was enough for both target laws here. g depends on M (1.05-1.11 at M = 2.45,
+1.20 at M = 2.0), so the first guess can be a third off in life; k and g also depend on the yield
+scatter, packing and hardening, so recheck them when those change. The calibrated bond law is applied unchanged to
 lattices of the same alloy and settings.
 
 **The calibrated law in the lattice** (gyroid sheet 0.30, 1,201 particles, R = 0.1, `cm 0.28 2.45`,
@@ -614,18 +617,45 @@ same packing; `examples/fatigue/plot_long_runs.py`, data in `long_runs.csv`):
   cycle falls quickly with load (plastic strain range 0.29 % at 68 MPa, 0.65 % at 71 MPa). Lives at
   lower loads need cycle jumping.
 
-**Published LPBF 316L law (not yet used).** Pelegatti et al., Fatigue Fract. Eng. Mater. Struct.
+**Published LPBF 316L law.** Pelegatti et al., Fatigue Fract. Eng. Mater. Struct.
 46 (2023) 2195-2211, doi 10.1111/ffe.13992 (open access), Table 3, own Manson-Coffin fit:
 ε_a = (σ′f/E)(2N_f)^b + ε′f (2N_f)^c with σ′f/E = 0.005242, b = −0.0845, **ε′f = 0.66849,
 c = −0.5965** (R² 0.917), ε_a the strain amplitude. Material: vertical rods (Concept Laser M2,
 island scanning), stress relieved 550 °C 6 h, machined to ASTM E606 dog-bones, density > 99.9 %;
 strain control at R = −1, room temperature, ε_a 0.3-1.2 %. That range reaches a plastic amplitude
-of about 0.9 % (2N_f ≈ 1,300 at ε_a 1.2 %); the coupons above (0.7-2.9 %) would extrapolate the law.
-Over the coupon range it gives lives 1.1-1.8 times the illustrative law. The recipe's starting
-point is `cm 0.62 2.03` (EF = 0.93 ε′f, M = 1.21/(−c)), to be checked by one calibration round,
-since k and g were measured at c = −0.5. Other LPBF 316L data (for example Kluczyński et al.,
-Materials 13 (2020) 5737, R = 0.1, with heat treatments) show the law changes with porosity and
-post-treatment.
+of about 0.9 % (2N_f ≈ 1,300 at ε_a 1.2 %); the coupons (0.8-2.9 %) extrapolate the law beyond it.
+Over the coupon range it gives lives 1.1-1.8 times the illustrative law. Other LPBF 316L data (for
+example Kluczyński et al., Materials 13 (2020) 5737, R = 0.1, with heat treatments) show the law
+changes with porosity and post-treatment.
+
+**Calibration to the published law** (same coupons, 680-900 MPa, `run_calibration.sh` with `PUB=1`,
+about 5 h on 4 cores):
+
+| Round | Bond law | Coupon law, packing 1 | Coupon law, packing 2 | Life / target life |
+|---|---|---|---|---|
+| 1 | `cm 0.62 2.03` (recipe) | 0.751 (2N)^−0.587 | – | 1.33-1.37 (packing 1) |
+| 2 | `cm 0.552 2.0` | 0.661 (2N)^−0.597 | 0.636 (2N)^−0.601 | 0.96-0.99 (packing 1), 0.86-0.89 (packing 2) |
+
+![Calibration to the published law](examples/fatigue/calibration_pub.png)
+
+- **Round 2 reproduces the law.** On packing 1 the coupon fit (ε′f 0.661, c −0.597) is within 1 %
+  of the published one (0.668, −0.597), and every life is within 4 %. Packing 2 lives 9-14 %
+  shorter, the same packing spread as in the illustrative calibration, so `cm 0.552 2.0` is
+  calibrated to within the model's scatter.
+- **The recipe got the slope right but not the level.** k = −c·M was 1.17-1.20, as before, so
+  M = 1.2/(−c) holds. g = ε′f,coupon/EF was 1.20 at M ≈ 2 against 1.05-1.11 at M = 2.45, so the
+  recipe's EF = 0.93 ε′f gave lives 1.33× too long. g depends on M, which is why a correction round
+  is needed; the corrected law is EF = 0.83 ε′f.
+- **Pool packings with care.** Fitting both packings together gives 0.601 (2N)^−0.586: only
+  packing 1 has a 680 MPa point, so the pooled slope is shallower and the intercept lower than
+  either packing's. `calibrate_cm.py` then proposes `cm 0.614 1.96`, a step back towards round 1.
+  Fit each packing on its own, or run every amplitude on every packing.
+- Four round 1 runs (680 MPa, and 750-900 MPa on packing 2) were stopped by a container restart
+  before collapse. They are left out of the figure and table; round 1 is judged on the three
+  packing 1 failures. The 680 MPa run had reached 1,143 cycles, 1.31 times its target, so it was
+  already outside the band.
+- The lattice results in this section use the illustrative law; the lattice has not yet been rerun
+  with `cm 0.552 2.0`.
 
 ### 6.2 Ratcheting and fatigue
 
@@ -732,7 +762,7 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 - **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,
   measured bulk curve) to the Ti-Zr-Nb lattices.
 - **The 4-rank segfault** in large fracture runs.
-- **Fatigue.** Put the published LPBF 316L law (Pelegatti et al. 2023: ε′f 0.668, c −0.597, section
-  6.1) into the calibration, starting from `cm 0.62 2.03`, then lattice S-N data over several
+- **Fatigue.** Rerun the lattice with the law calibrated to the published LPBF 316L fit
+  (`cm 0.552 2.0`, section 6.1), then lattice S-N data over several
   packings (at 0.97 of the strength one packing shakes down and another ratchets to collapse).
   Lower loads need cycle jumping. Larger blocks are needed for a localised collapse band.

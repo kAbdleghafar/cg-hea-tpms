@@ -1061,7 +1061,7 @@ python3 examples/fatigue/calibrate_cm.py --target 0.30 -0.5 runs/cpn_* --plot ca
 ```
 
 The script fits the coupons' own strain-life law for each `cm EF M` and proposes the next EF and M.
-For 316L with the settings above, start from M = 1.21/(−c) and EF = 0.93 ε′f. `cm 0.28 2.45`
+For 316L with the settings above, start from M = 1.21/(−c) and EF = 0.93 ε′f, then correct once. `cm 0.28 2.45`
 reproduces 0.30 (2N)^−0.5 to within ±10 % in life over Δε_p 1.5-5.7 %, about the scatter between
 two random packings. That target is illustrative; use the alloy's published values. With this law the
 gyroid sheet lattice (0.30, R = 0.1, strength 73 MPa) collapses by fatigue at cycle 438 at 71 MPa,
@@ -1078,7 +1078,12 @@ damage), and at 72 MPa every cell collapses by ratcheting (cycle 64, 77 without 
 ![Long lattice runs](examples/fatigue/long_runs.png)
 
 The published LPBF 316L law (Pelegatti et al. 2023, doi 10.1111/ffe.13992: ε′f 0.668, c −0.597,
-R = −1) is in FINDINGS 6.1; the recipe's starting point for it is `cm 0.62 2.03` (not yet run).
+R = −1) is calibrated in two rounds (FINDINGS 6.1; `PUB=1 run_calibration.sh`): the recipe's
+`cm 0.62 2.03` gives lives 1.33× too long, and `cm 0.552 2.0` reproduces the law (coupon fit
+0.661 (2N)^−0.597 on one packing, lives within 4 %; 9-14 % shorter on a second packing).
+
+![Calibration to the published law](examples/fatigue/calibration_pub.png)
+
 Ratcheting and fatigue are told apart by running the same packing with damage on and off
 (FINDINGS 6.2; `examples/fatigue/plot_ratchet_vs_fatigue.py`):
 

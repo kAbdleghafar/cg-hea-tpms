@@ -8,6 +8,9 @@
 #       a:L70=OUTDIR/L70 b:L71s2=OUTDIR/L71s2 b:C71s2=OUTDIR/C71s2
 # Round 1 starts from M = 1.2/(-c), EF = eps_f'; rounds 2 and 3 are the (EF, M) calibrate_cm.py proposed.
 # The target 0.30 (2N)^-0.5 is illustrative, not a published LPBF 316L law: put the alloy's own values in.
+# PUB=1 adds the two rounds against the published LPBF 316L law (Pelegatti et al. 2023; about 5 h more):
+#   python3 examples/fatigue/calibrate_cm.py --target 0.66849 -0.5965 OUTDIR/p2_* --plot pub.png
+# (fit each packing on its own: OUTDIR/p2_* and OUTDIR/p2s2_*; see FINDINGS.md section 6.1).
 set -e
 OUT=${1:-calibration_runs}; LMP=${LMP:-lmp}; HERE=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$OUT"
@@ -29,6 +32,17 @@ b() { n=$1; shift; python3 "$HERE/meso_tpms.py" build $CPN "$@" --out "$OUT/$n" 
   LAT="--surface gyroid --phase sheet --density 0.300 --res 10 --erate 3e-4 --fatigue-r 0.1 --fatigue-dump peak"
   for s in 68 70 71 72; do b K$s $LAT --fatigue-smax $s --fatigue-cycles 400 --fatigue-damage cm 0.28 2.45; done
   for s in 71 72; do b C$s $LAT --fatigue-smax $s --fatigue-cycles 150; done
+  if [ "${PUB:-0}" = 1 ]; then                     # published LPBF 316L law: eps_f' 0.66849, c -0.5965
+    i=0; for s in 680 750 820 900; do              # round 1 = recipe, round 2 = calibrated
+      n1=(1600 1200 800 400); n2=(1300 800 500 300)
+      b p1_$s --fatigue-smax $s --fatigue-cycles ${n1[$i]} --fatigue-damage cm 0.62 2.03
+      b p2_$s --fatigue-smax $s --fatigue-cycles ${n2[$i]} --fatigue-damage cm 0.552 2.0
+      if [ $s != 680 ]; then
+        b p1s2_$s --fatigue-smax $s --fatigue-cycles ${n1[$i]} --fatigue-damage cm 0.62 2.03 --packing-seed 2 --seed 2
+        b p2s2_$s --fatigue-smax $s --fatigue-cycles ${n2[$i]} --fatigue-damage cm 0.552 2.0 --packing-seed 2 --seed 2
+      fi; i=$((i+1))
+    done
+  fi
   if [ "${LONG:-0}" = 1 ]; then                    # long runs to a simulated life (about 7 h more)
     b L71 $LAT --fatigue-smax 71 --fatigue-cycles 1200 --fatigue-damage cm 0.28 2.45
     b L70 $LAT --fatigue-smax 70 --fatigue-cycles 1200 --fatigue-damage cm 0.28 2.45
