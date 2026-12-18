@@ -89,7 +89,7 @@ def plot(path, runs):
     first = next(r["cycle"] for r in rows if r["broken_bonds"] > 0)
     for a in ax[0]:
         a.axvline(first, color=MUTED, lw=1, ls=":")
-    ax[0, 0].text(first + 8, 5.6, f"first bonds break\n(fatigue run, cycle {first})", fontsize=7, color=MUTED)
+    ax[0, 0].text(first + 8, 5.6, f"first bond breaks\n(fatigue run, cycle {first})", fontsize=7, color=MUTED)
     style(ax[0, 0], "(a) Mean strain per cycle (colours as in b)", "cycle", "mean strain (%)")
     style(ax[0, 1], "(b) Unloading stiffness", "cycle", "E_unl (GPa)")
     ax[0, 1].legend(fontsize=7.5, frameon=False, loc="lower right", handlelength=1.4)

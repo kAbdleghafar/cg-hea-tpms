@@ -1065,9 +1065,9 @@ For 316L with the settings above, start from M = 1.21/(−c) and EF = 0.93 ε′
 reproduces 0.30 (2N)^−0.5 to within ±10 % in life over Δε_p 1.5-5.7 %, about the scatter between
 two random packings. That target is illustrative; use the alloy's published values. With this law the
 gyroid sheet lattice (0.30, R = 0.1, strength 73 MPa) collapses by fatigue at cycle 438 at 71 MPa,
-while the same cell without damage shakes down and runs out at 700. The first two bonds fail at
+while the same cell without damage shakes down and runs out at 700. The first bond fails at
 cycle 404, by overload from damaged neighbours while the largest D is 0.78, and the cell then
-ratchets to collapse. At 70 MPa it runs out at 1,200 cycles, carrying 22 broken bonds and 37 % less
+ratchets to collapse. At 70 MPa it runs out at 1,200 cycles, carrying 11 broken bonds and 37 % less
 unloading stiffness. A second packing at 71 MPa collapses by ratcheting at cycle 154 (167 without
 damage), and at 72 MPa every cell collapses by ratcheting (cycle 64, 77 without damage).
 `examples/fatigue/run_calibration.sh` reruns the calibration (`LONG=1` adds the long lattice runs;
@@ -1083,6 +1083,14 @@ R = −1) is calibrated in two rounds (FINDINGS 6.1; `PUB=1 run_calibration.sh`)
 0.661 (2N)^−0.597 on one packing, lives within 4 %; 9-14 % shorter on a second packing).
 
 ![Calibration to the published law](examples/fatigue/calibration_pub.png)
+
+With `cm 0.552 2.0` the same lattice collapses at cycle 447 at 71 MPa (438 with the illustrative
+law) and at cycle 1,067 at 70 MPa (a runout at 1,200 before); a second packing runs out at 1,200
+cycles at 70 MPa and ratchets to collapse at cycle 156 at 71 MPa. At the cell's plastic strain
+range (about 0.5 %) the published law is the more damaging of the two; on the coupons (1.5-5.7 %) it
+is the less damaging (FINDINGS 6.1; `PUB=1 LONG=1 run_calibration.sh`).
+
+![Long lattice runs, published law](examples/fatigue/long_runs_pub.png)
 
 Ratcheting and fatigue are told apart by running the same packing with damage on and off
 (FINDINGS 6.2; `examples/fatigue/plot_ratchet_vs_fatigue.py`):

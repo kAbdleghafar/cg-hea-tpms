@@ -11,6 +11,9 @@
 # PUB=1 adds the two rounds against the published LPBF 316L law (Pelegatti et al. 2023; about 5 h more):
 #   python3 examples/fatigue/calibrate_cm.py --target 0.66849 -0.5965 OUTDIR/p2_* --plot pub.png
 # (fit each packing on its own: OUTDIR/p2_* and OUTDIR/p2s2_*; see FINDINGS.md section 6.1).
+# PUB=1 LONG=1 also runs the lattice with the calibrated published law (Q*, about 11 h more), then
+#   python3 examples/fatigue/plot_long_runs.py --png long_pub.png a:Q71=OUTDIR/Q71 a:CL71=OUTDIR/CL71 \
+#       a:Q70=OUTDIR/Q70 b:Q71s2=OUTDIR/Q71s2 b:C71s2=OUTDIR/C71s2 b:Q70s2=OUTDIR/Q70s2
 set -e
 OUT=${1:-calibration_runs}; LMP=${LMP:-lmp}; HERE=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$OUT"
@@ -49,6 +52,12 @@ b() { n=$1; shift; python3 "$HERE/meso_tpms.py" build $CPN "$@" --out "$OUT/$n" 
     b CL71 $LAT --fatigue-smax 71 --fatigue-cycles 700
     b L71s2 $LAT --fatigue-smax 71 --fatigue-cycles 1200 --fatigue-damage cm 0.28 2.45 --packing-seed 2 --seed 2
     b C71s2 $LAT --fatigue-smax 71 --fatigue-cycles 300 --packing-seed 2 --seed 2
+    if [ "${PUB:-0}" = 1 ]; then                   # the same cells with the published-law calibration
+      for s in 71 70; do
+        b Q$s $LAT --fatigue-smax $s --fatigue-cycles 1200 --fatigue-damage cm 0.552 2.0
+        b Q${s}s2 $LAT --fatigue-smax $s --fatigue-cycles 1200 --fatigue-damage cm 0.552 2.0 --packing-seed 2 --seed 2
+      done
+    fi
   fi
 } > "$OUT/dirs.txt"
 run() { cd "$1" && $LMP -in in.fatigue -log log.lammps -nocite > out 2>&1; }

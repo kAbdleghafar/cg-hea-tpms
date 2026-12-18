@@ -12,6 +12,8 @@ Each argument is PANEL:NAME=RUN_DIR, where RUN_DIR holds the cycles.txt written 
 panel "b" are drawn side by side (two packings). Bond breaks (drops in the bond count
 between peaks) are marked on the damage runs. Names L... use the illustrative law
 (cm 0.28 2.45) and Q... the law calibrated to the published LPBF 316L fit (cm 0.552 2.0).
+The bond count includes the overlay bonds (`--nu`), which break with their bond: one broken bond
+lowers it by 2.
 """
 import argparse
 import csv
@@ -57,7 +59,6 @@ def plot(path, runs, title=TITLE):
         mine = [(name, rows) for p, name, rows in runs if p == pn]
         xmax = max(r["cycle"] for _, rows in mine for r in rows)
         ends = [rows[-1]["cycle"] for _, rows in mine if 100 * rows[-1]["strain"] >= 13.9]
-        early = bool(ends) and max(ends) < 0.3 * xmax           # collapses crowd the left of the panel
         right = not ends or max(ends) < 0.6 * xmax             # free side for legend and threshold label
         ncol = 0
         for name, rows in mine:
@@ -71,13 +72,11 @@ def plot(path, runs, title=TITLE):
                 ax.plot([c for c, _ in br], [ys[c] for c, _ in br], "o", ms=8, color=COLOR.get(name, INK),
                         mec="white", mew=2)
             if y[-1] >= 13.9:
-                if early:                                   # stack to the right of the curves
-                    off, ha = (8, 6 + 11 * ncol), "left"
-                else:                                       # alternate left / right so labels do not collide
-                    left = ncol % 2 == 0
-                    off, ha = (-8 if left else 8, 6), "right" if left else "left"
-                ax.annotate(f"collapse, cycle {x[-1]}", (x[-1], y[-1]), xytext=off,
-                            textcoords="offset points", fontsize=7.5, color=INK, va="bottom", ha=ha)
+                crowded = sum(abs(e - x[-1]) < 0.15 * xmax for e in ends) > 1
+                side = x[-1] < (0.7 if crowded else 0.15) * xmax      # True: label right of the point
+                off = (8 if side else -8, 6 + 11 * ncol if crowded else 6)
+                ax.annotate(f"collapse, cycle {x[-1]}", (x[-1], y[-1]), xytext=off, textcoords="offset points",
+                            fontsize=7.5, color=INK, va="bottom", ha="left" if side else "right")
                 ncol += 1
         ax.axhline(14, color=MUTED, lw=1, ls=":")
         ax.text(0.99 if right else 0.01, 13.9, "collapse threshold 14 %", transform=ax.get_yaxis_transform(),
@@ -116,7 +115,7 @@ def main(argv=None):
         last = rows[-1]
         br = breaks(rows)
         print(f"{name:6s} cycles {last['cycle']:5d}  peak strain {100 * last['strain']:.2f} %  "
-              f"bonds lost {rows[0]['bonds'] - last['bonds']:2d}  first break "
+              f"bond count -{rows[0]['bonds'] - last['bonds']:<2d}  first break "
               f"{br[0][0] if br else '-'}  D_max {last['D_max'] if last['D_max'] is not None else '-'}")
     if a.csv:
         with open(a.csv, "w", newline="") as f:

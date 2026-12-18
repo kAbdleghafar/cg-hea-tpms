@@ -42,8 +42,10 @@ commands that produce them; figures and data are in `examples/meso_results/` and
   c −0.5). The published LPBF 316L fit (Pelegatti et al. 2023: ε′f 0.668, c −0.597) is calibrated
   too, in two rounds, with `cm 0.552 2.0` (lives 0.96-0.99 of the law on one packing, 0.86-0.89 on a
   second). In the gyroid sheet lattice (0.30)
-  this law gives a simulated life of 438 cycles at 71 MPa (0.97 of the strength; the control without
-  damage settles and runs out at 700) and a runout at 1,200 cycles with 22 broken bonds at 70 MPa.
+  the illustrative law gives a simulated life of 438 cycles at 71 MPa (0.97 of the strength; the
+  control without damage settles and runs out at 700) and a runout at 1,200 cycles with 11 broken
+  bonds at 70 MPa. The published law gives 447 cycles at 71 MPa and 1,067 at 70 MPa (a runout at
+  1,200 on a second packing).
 - **Seven LAMMPS bugs were found and patched**, and four bond keywords added
   (`patches/lammps-bpm-hybrid-history.patch`); one
   multi-rank crash in large fracture runs remains open.
@@ -538,7 +540,8 @@ Target: ε′f 0.30, c −0.5. This is an illustrative wrought-like law, not a p
 The published LPBF 316L fit is calibrated below with the same coupons. Coupons: solid LPBF 316L, 500 particles, R = −1, 680-900 MPa amplitude
 (Δε_p 1.4-5.7 %). The 820 MPa control without damage ran 300 cycles with no broken bond, so every
 collapse below is damage. `examples/fatigue/run_calibration.sh` reruns all of it (about 8 h on 4
-cores; `LONG=1` adds the 1,200-cycle lattice runs, about 7 h more).
+cores; `LONG=1` adds the 1,200-cycle lattice runs, about 7 h more; `PUB=1` adds the published-law
+coupons, about 5 h, and with `LONG=1` its lattice runs, about 11 h).
 
 | Round | Bond law | Coupon law (fit of collapsed runs) | Life / target life |
 |---|---|---|---|
@@ -580,13 +583,17 @@ lattices of the same alloy and settings.
 **Long runs to a simulated life** (same cell and law, 1,200-cycle cap; no-damage controls on the
 same packing; `examples/fatigue/plot_long_runs.py`, data in `long_runs.csv`):
 
-| Run | Result | First bonds broke | Bonds broken | Peak strain at end | E_unl, cycle 1 → end (GPa) |
+| Run | Result | First bond broke | Bonds broken | Peak strain at end | E_unl, cycle 1 → end (GPa) |
 |---|---|---|---|---|---|
-| 71 MPa, damage | **collapse, cycle 438** | cycle 404 | 4 | 14 % | 7.41 → 5.75 (cycle 403) |
+| 71 MPa, damage | **collapse, cycle 438** | cycle 404 | 2 | 14 % | 7.41 → 5.75 (cycle 403) |
 | 71 MPa, no damage | runout, 700 cycles | — | 0 | 8.23 % | 7.44 → 6.27 |
-| 70 MPa, damage | runout, 1,200 cycles | cycle 639 | 22 | 10.20 % | 8.09 → 5.13 |
-| 71 MPa, damage, packing 2 | collapse, cycle 154 | cycle 147 | 2 | 14 % | — |
-| 71 MPa, no damage, packing 2 | collapse, cycle 167 | cycle 152 | 2 | 14 % | — |
+| 70 MPa, damage | runout, 1,200 cycles | cycle 639 | 11 | 10.20 % | 8.09 → 5.13 |
+| 71 MPa, damage, packing 2 | collapse, cycle 154 | cycle 147 | 1 | 14 % | — |
+| 71 MPa, no damage, packing 2 | collapse, cycle 167 | cycle 152 | 1 | 14 % | — |
+
+Each bond has a non-yielding overlay bond (`--nu`) that is removed with it, so the bond count in
+`cycles.txt` and `long_runs.csv` falls by 2 per broken bond (earlier versions of this section
+counted both).
 
 ![Long runs](examples/fatigue/long_runs.png)
 
@@ -594,24 +601,27 @@ same packing; `examples/fatigue/plot_long_runs.py`, data in `long_runs.csv`):
   strain 8.224 % at cycle 438 and 8.227 % at 700, E_unl constant at 6.27 GPa from cycle 400. With
   damage it ratchets slowly (0.003 % per cycle by cycle 400), and its E_unl is 8 % lower (5.75 GPa)
   just before the first failure.
-- **The first bonds fail by overload, not at D = 1.** At cycle 404 two bonds broke while the
-  largest D was 0.78; D_sum fell by 0.53 in a cycle that otherwise adds about 0.04, so they had
-  D ≈ 0.3 each. Load shed from damaged,
+- **The first bond fails by overload, not at D = 1.** At cycle 404 one bond broke while the
+  largest D was 0.78 and stayed 0.78; D_sum fell by 0.53 in a cycle that otherwise adds about 0.04,
+  so the bond had D ≈ 0.57. Load shed from damaged,
   softened neighbours took them past the 0.35 break strain. The extrapolation from the damage rate
   to D = 1 (cycle ≈ 500) was therefore about 100 cycles late.
 - **71 MPa runs away after the first failure; 70 MPa arrests.** At 71 MPa the peak strain jumped
   0.7 % in one cycle, then rose 0.1-0.3 % per cycle (faster each cycle) to collapse 34 cycles later
-  with only two more breaks. At 70 MPa each of 11 pairs of breaks (cycles 639-1,199) added a step
-  that settled again (1.2 % after the first, 0.3 % or less after the others); the cell carries 22 broken bonds at 10.2 % peak strain and
+  with only one more broken bond. At 70 MPa each of 11 broken bonds (cycles 639-1,199) added a step
+  that settled again (1.2 % after the first, 0.3 % or less after the others). The first broke by
+  overload (D_max unchanged at 0.85); the other ten were the most damaged bond reaching D = 1. The
+  cell carries 11 broken bonds at 10.2 % peak strain and
   E_unl 5.13 GPa (−37 %), still stable at 1,200 cycles.
 - **Packing 2 at 71 MPa fails by ratcheting.** The control without damage also collapses (cycle
   167); damage brings it forward 13 cycles, with D_max only 0.35. At 0.97 of the strength the
   packing decides between a shakedown (packing 1) and ratcheting collapse (packing 2), so lattice
   lives at these loads need several packings.
-- **The lattice life is much shorter than the bulk law at the cell's strain.** At its mid-life
-  plastic strain range (0.60 %) the bulk law gives 33,000 cycles at 71 MPa; the cell lasts 438,
-  75 times shorter. With c = −0.5 that is a local strain range about 9 times the cell average in the
-  ligaments that fail.
+- **The lattice life is shorter than the bulk law at the cell's strain.** At its mid-life plastic
+  strain range (0.60 %) the bulk law the coupons reproduce gives 4,900 cycles at 71 MPa; the cell
+  lasts 438, 11 times shorter. With c = −0.5 that is a local strain range about 3.3 times the cell
+  average in the ligaments that fail. (An earlier version gave 33,000 cycles and 9 times: that was
+  the bond law `cm 0.28 2.45` evaluated at the cell average, not the bulk law.)
 - With the illustrative 316L law the one-cell lattice therefore has a life of a few hundred cycles
   at 0.97 of its strength and more than 1,200 at 0.96. The S-N curve is steep because the slip per
   cycle falls quickly with load (plastic strain range 0.29 % at 68 MPa, 0.65 % at 71 MPa). Lives at
@@ -654,8 +664,39 @@ about 5 h on 4 cores):
   before collapse. They are left out of the figure and table; round 1 is judged on the three
   packing 1 failures. The 680 MPa run had reached 1,143 cycles, 1.31 times its target, so it was
   already outside the band.
-- The lattice results in this section use the illustrative law; the lattice has not yet been rerun
-  with `cm 0.552 2.0`.
+
+**The published law in the lattice** (same cells, R = 0.1, 1,200-cycle cap; the controls without
+damage are those above; `examples/fatigue/plot_long_runs.py`, data in `long_runs_pub.csv`):
+
+| Run | Published law, `cm 0.552 2.0` | Illustrative law, `cm 0.28 2.45` |
+|---|---|---|
+| 71 MPa, packing 1 | **collapse, cycle 447**; first bond broke at 415; 2 bonds | collapse, cycle 438; first at 404; 2 bonds |
+| 70 MPa, packing 1 | **collapse, cycle 1,067**; first at 610; 14 bonds | runout, 1,200; first at 639; 11 bonds |
+| 71 MPa, packing 2 | collapse, cycle 156 (ratcheting) | collapse, cycle 154 (167 without damage) |
+| 70 MPa, packing 2 | runout, 1,200; first at 690; 5 bonds; peak strain 8.46 %; E_unl 8.52 → 6.06 GPa | not run |
+
+![Long runs, published law](examples/fatigue/long_runs_pub.png)
+
+- **At the lattice's strain the published law is the more damaging one.** The cells cycle at a
+  plastic strain range of 0.43-0.61 %, where the published law gives bulk lives 0.80-0.87 of the
+  illustrative one (6,500 against 8,100 cycles at 0.47 %, 4,200 against 4,900 at 0.61 %). The two
+  laws cross at about 0.9 %; the coupons (1.5-5.7 %) sit on the other side, where the published law
+  gives the longer lives. So 70 MPa on packing 1 now collapses (1,067 cycles, against a runout at
+  1,200), while 71 MPa hardly changes (447 against 438).
+- **The same sequence as before.** At 71 MPa the first bond (D ≈ 0.57, while D_max stayed 0.735)
+  broke by overload at cycle 415, and the cell ratcheted to collapse 32 cycles later (34 before). At
+  70 MPa the first bond broke by overload at cycle 610 (D ≈ 0.6, D_max 0.78 unchanged); then the
+  most damaged bond reached D = 1 seven times (cycles 733-1,053), each step arresting; then six more
+  bonds broke within eight cycles (1,054-1,061), several of them partly damaged ones by overload,
+  and the cell collapsed at 1,067. With damage spread over more bonds (lower M), D_max at a given
+  cycle is lower than with the illustrative law and D_sum higher (cycle 214 at 71 MPa: 0.35 against
+  0.38, and 9.6 against 8.2).
+- **Packing 2 at 71 MPa is ratcheting under either law** (156 and 154 cycles; 167 without damage).
+  At 70 MPa packing 2 outlasts packing 1: all five of its broken bonds reached D = 1, each step
+  arrested, and it runs out at 1,200 cycles with 29 % less unloading stiffness.
+- **Against the bulk law** at the cell's own plastic strain range, the cell lives 9.4 times shorter
+  at 71 MPa (4,210 against 447 cycles at 0.61 %) and 6.1 times shorter at 70 MPa (6,500 against
+  1,067 at 0.47 %): with c = −0.597, a local strain range 3-4 times the cell average.
 
 ### 6.2 Ratcheting and fatigue
 
@@ -691,9 +732,10 @@ and off. At 71 MPa:
 - **Fatigue:** for 400 cycles the damaged cell looks like the shakedown run, but it never settles:
   over cycles 300-400 mean strain rises 0.001 % and E_unl falls 0.0016 GPa per cycle (twice that
   by cycle 400), while the control changes 20-50 times less. At cycle 403
-  the damaged loop sits to the right of, and leans more than, the undamaged loop. Then bonds break
-  (cycle 404) and the cell ratchets to collapse in 34 cycles: fatigue starts the failure and
-  ratcheting finishes it.
+  the damaged loop sits to the right of, and leans more than, the undamaged loop. Then the first
+  bond breaks (cycle 404) and the cell ratchets to collapse in 34 cycles: fatigue starts the failure and
+  ratcheting finishes it. (The published law gives the same picture: first bond at cycle 415,
+  collapse at 447.)
 - Reading a lattice test the same way: a life that is set by the cycle-1 strain and the mean
   stress, with little change in Δε_p, is ratcheting; a long stable stretch with slowly falling
   stiffness and then a sudden loss is fatigue. Near the strength the two overlap and a packing can
@@ -762,7 +804,7 @@ With the patch, rebuilds reproduce the no-rebuild curves to round-off, and `--ch
 - **Ti-Zr-Nb.** Apply the validated settings (calibrated break strain, tension-only breaking,
   measured bulk curve) to the Ti-Zr-Nb lattices.
 - **The 4-rank segfault** in large fracture runs.
-- **Fatigue.** Rerun the lattice with the law calibrated to the published LPBF 316L fit
-  (`cm 0.552 2.0`, section 6.1), then lattice S-N data over several
+- **Fatigue.** Lattice S-N data with the law calibrated to the published LPBF 316L fit
+  (`cm 0.552 2.0`, section 6.1; one cell gives 447 and 1,067 cycles at 71 and 70 MPa) over several
   packings (at 0.97 of the strength one packing shakes down and another ratchets to collapse).
   Lower loads need cycle jumping. Larger blocks are needed for a localised collapse band.
